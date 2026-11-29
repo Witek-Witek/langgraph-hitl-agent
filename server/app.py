@@ -1,4 +1,5 @@
 ﻿import os
+import logging
 
 from contextlib import asynccontextmanager
 
@@ -9,13 +10,17 @@ from fastapi.middleware.cors import CORSMiddleware
 
 load_dotenv()
 
+
 from llm import config_banner
-from db import checkpointer_pooled
 from graph import build_graph
-from server import chat
 from db import make_checkpointer, open_pool 
 from server import chat, threads
 from threads_repo import ThreadsRepo
+from server.run_log import RunLog, Broadcaster
+from server.runs import RunManager
+
+
+log=logging.getLogger(__name__)
 
 
 def _cors_origins() -> list[str]:
@@ -27,11 +32,23 @@ def _cors_origins() -> list[str]:
 async def lifespan(app: FastAPI):
     async with open_pool() as pool:
         cp = await make_checkpointer(pool)
+
+        app.state.run_log = RunLog(pool)
+        recovered = await app.state.run_log.recover_interrupted()
+        if recovered:
+            log.warning("recovered %d interrupted run(s): %s", len(recovered), recovered)
+
         app.state.graph = build_graph(checkpointer=cp)
         app.state.threads = ThreadsRepo(pool)
-        print(config_banner())
-        print("Graf skompilowany, pula otwarta, rejestr gotowy.")
-        yield
+        app.state.broadcaster = Broadcaster()
+        app.state.runs = RunManager(app.state.graph, run_log, app.state.broadcaster)
+
+        log.info("Graph compiled, pool opened, registry ready, API starting up: %s", config_banner())
+        
+        try:
+            yield
+        finally:
+            await app.state.runs.shutdown()
 
 
 app = FastAPI(title="LangGraph Agent API", lifespan=lifespan)

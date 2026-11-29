@@ -120,6 +120,15 @@ class RunLog:
                 (last, run_id),
             )
 
+    async def recover_interrupted(self) -> list[str]:
+        """At startup no task owns any run: close every run still marked running."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("select run_id from runs where status = 'running'")
+            stale = [str(r["run_id"]) for r in await cur.fetchall()]
+        for run_id in stale:
+            await self.interrupt_stale(run_id)
+        return stale
+
 
 # --- Live fan-out ---------------------------------------------------------------
 

@@ -7,7 +7,13 @@ from runtime_env import selector_loop_factory
 
 
 async def _serve() -> None:
-    config = uvicorn.Config("server.app:app", host="127.0.0.1", port=8000, log_level="info")
+    config = uvicorn.Config(
+        "server.app:app", 
+        host="127.0.0.1", 
+        port=8000, 
+        log_level="info",
+        timeout_graceful_shutdown=5,
+        )
     await uvicorn.Server(config).serve()
 
 
