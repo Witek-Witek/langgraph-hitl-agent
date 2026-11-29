@@ -11,6 +11,11 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 CONTRACT_VERSION = "2.0"
 
+# Terminal event types end a run stream.
+# NOTE: "interrupted" is NOT LangGraph's interrupt() (HITL); that one is "gate".
+#   gate        - graph paused itself via interrupt(), waits for approval -> /resume
+#   interrupted - run killed by server restart/shutdown, not by the graph -> /finish
+#   cancelled   - run stopped by the user
 TERMINAL_TYPES = frozenset({"done", "gate", "error", "cancelled", "interrupted"})
 UNLOGGED_TYPES = frozenset({"hello", "heartbeat"})   # never persisted, never carry an SSE id
 

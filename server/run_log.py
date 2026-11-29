@@ -102,6 +102,24 @@ class RunLog:
             if len(rows) < REPLAY_BATCH:
                 return
 
+    async def interrupt_stale(self, run_id: str) -> None:
+        """Close a run that no task owns: append `interrupted` after the last logged event."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "select coalesce(max(seq), 0) as last from run_events where run_id = %s", (run_id,)
+            )
+            last = (await cur.fetchone())["last"] + 1
+            await conn.execute(
+                "insert into run_events (run_id, seq, event_type, payload) values (%s, %s, %s, %s) "
+                "on conflict do nothing",
+                (run_id, last, "interrupted", Jsonb({})),
+            )
+            await conn.execute(
+                "update runs set status = 'interrupted', last_seq = %s, finished_at = now() "
+                "where run_id = %s and status = 'running'",
+                (last, run_id),
+            )
+
 
 # --- Live fan-out ---------------------------------------------------------------
 

@@ -15,6 +15,14 @@ from server.translate import terminal_event, translate
 
 log = logging.getLogger(__name__)
 
+STATUS_BY_TERMINAL = {
+    "done": "done",
+    "gate": "waiting_gate",
+    "error": "error",
+    "cancelled": "cancelled",
+    "interrupted": "interrupted",
+}
+
 COALESCE_MS = 50
 COALESCE_CHARS = 400
 
@@ -49,7 +57,14 @@ class RunManager:
             raise RunConflict(h.run_id)
 
         run_id = str(uuid.uuid4())
-        await self._log.create_run(run_id, user_id, thread_id, kind)  # DB enforces the race
+        try:
+            await self._log.create_run(run_id, user_id, thread_id, kind)
+        except RunConflict as c:
+            if c.active_run_id is None or self.is_active(c.active_run_id):
+                raise
+            log.warning("stale running run %s taken over", c.active_run_id)
+            await self._log.interrupt_stale(c.active_run_id)
+            await self._log.create_run(run_id, user_id, thread_id, kind)
 
         handle = RunHandle(run_id=run_id, user_id=user_id, thread_id=thread_id, key=key)
         self._by_key[key] = handle
@@ -80,32 +95,34 @@ class RunManager:
     # --- execution ---------------------------------------------------------------
 
     async def _execute(self, h: RunHandle, graph_input, config, ctx) -> None:
-        status = "error"
+        terminal: _Event = Error(error="Unknown")          # fallback, always overwritten
         try:
             async for mode, payload in self._graph.astream(
                 graph_input, config, context=ctx, stream_mode=["messages", "updates"]
             ):
                 for event in translate(mode, payload):
                     await self._emit(h, event)
-            await self._flush(h)
             terminal = terminal_event(await self._graph.aget_state(config))
-            status = "waiting_gate" if terminal.type == "gate" else "done"
-            await self._write(h, terminal)
         except asyncio.CancelledError:
-            status = h.stop_reason or "cancelled"
-            await self._flush(h)
-            await self._write(h, Interrupted() if status == "interrupted" else Cancelled())
-            raise
+            terminal = Cancelled() if h.stop_reason == "cancelled" else Interrupted()
+            raise                                           # finally still runs first
         except Exception as e:
             log.exception("run %s failed", h.run_id)
-            status = "error"
-            await self._flush(h)
-            await self._write(h, Error(error=type(e).__name__))
+            terminal = Error(error=type(e).__name__)
         finally:
-            try:
-                await self._log.finish_run(h.run_id, status, h.seq)
-            except Exception:
-                log.exception("could not finalize run %s", h.run_id)
+            await self._close_run(h, terminal)
+
+    async def _close_run(self, h: RunHandle, terminal: _Event) -> None:
+        """Flush text, write the terminal event, finalize the run, release readers."""
+        status = "error"
+        try:
+            status = STATUS_BY_TERMINAL.get(terminal.type, "error")
+            await self._flush(h)
+            await self._write(h, terminal)
+            await asyncio.shield(self._log.finish_run(h.run_id, status, h.seq))
+        except Exception:
+            log.exception("could not finalize run %s", h.run_id)
+        finally:
             self._bus.close(h.run_id)
             self._by_key.pop(h.key, None)
             self._by_id.pop(h.run_id, None)
@@ -128,7 +145,8 @@ class RunManager:
 
     async def _flush(self, h: RunHandle) -> None:
         if h.text_buf:
-            text, h.text_buf = "".join(h.text_buf), []
+            text = "".join(h.text_buf)
+            h.text_buf = []
             await self._write(h, Token(content=text))
 
     async def _write(self, h: RunHandle, event: _Event) -> None:
@@ -136,7 +154,10 @@ class RunManager:
         h.seq += 1
         t0 = time.monotonic()
         try:
-            await self._log.append(h.run_id, h.seq, event)
+            await asyncio.shield(self._log.append(h.run_id, h.seq, event))
+        except asyncio.CancelledError:
+            self._bus.publish(h.run_id, h.seq, event)   # shielded write will land; keep live contiguous
+            raise
         except Exception:
             log.exception("log write failed: run %s seq %d", h.run_id, h.seq)
             event = event.model_copy(update={"unpersisted": True})
