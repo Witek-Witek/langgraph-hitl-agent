@@ -76,6 +76,10 @@ class RunManager:
     def is_active(self, run_id: str) -> bool:
         return run_id in self._by_id
 
+    def current_seq(self, run_id: str) -> int | None:
+        h = self._by_id.get(run_id)
+        return h.seq if h else None
+
     def cancel(self, run_id: str, user_id: str) -> bool:
         """True if an active run owned by user_id was cancelled."""
         h = self._by_id.get(run_id)

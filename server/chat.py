@@ -1,8 +1,9 @@
 ﻿import os
 import asyncio
 import logging
+import uuid
 
-from fastapi import APIRouter, HTTPException, Request, Body, Depends
+from fastapi import APIRouter, HTTPException, Request, Body, Depends, Header
 from langgraph.types import Command
 from langchain_core.messages import HumanMessage, ToolMessage
 from sse_starlette.sse import EventSourceResponse
@@ -13,8 +14,9 @@ from llm import resolve_profile, public_profiles
 from prompts import resolve_persona, public_personas
 from auth import get_current_user
 from server.scoping import scoped_thread_id
-from server.events import CONTRACT_VERSION, Error, Heartbeat, to_sse
+from server.events import CONTRACT_VERSION, TERMINAL_TYPES, Cancelled, Done, Error, Heartbeat, Hello, Interrupted, to_sse
 from server.translate import pending_kind, gate_payload, terminal_event, text_of, translate
+from server.run_log import CLOSED, OVERFLOW
 
 
 log = logging.getLogger(__name__)
@@ -23,8 +25,12 @@ router = APIRouter()
 SIDE_EFFECT_NODES = {"tools"}          # node'y mogące wykonać efekty uboczne
 HEARTBEAT_SEC = 15
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-_NOT_FOUND = HTTPException(404, "Thread not found")
+_NOT_FOUND = HTTPException(404, "Not found")
 _BUSY = "Thread has an unfinished run. Use POST /threads/<thread_id>/finish or a new thread_id."
+_TERMINAL_BY_STATUS = {
+    "done": Done, "cancelled": Cancelled, "interrupted": Interrupted,
+    "error": lambda: Error(error="Unknown"),
+}
 
 
 def _ctx(profile: str = "", persona: str = "") -> RunContext:
@@ -109,6 +115,86 @@ async def stream_run(request: Request, graph, config, graph_input, ctx: RunConte
         await asyncio.gather(hb, next_chunk, next_beat, return_exceptions=True)
         await agen.aclose()
 
+def _parse_last_event_id(raw: str | None) -> int:
+    """SSE semantics: replay strictly after this id. Missing or invalid → from the start."""
+    try:
+        return max(int(raw), 0) if raw is not None else 0
+    except ValueError:
+        return 0
+
+async def _read_run(request: Request, run_id: str, run_row: dict, after: int):
+    runs, bus, run_log = request.app.state.runs, request.app.state.broadcaster, request.app.state.run_log
+
+    # 1. Subscribe FIRST (synchronous: no await between the check and the subscription).
+    sub = bus.subscribe(run_id) if runs.is_active(run_id) else None
+    next_item = None
+    try:
+        status = "running" if sub else run_row["status"]
+        last_seq = runs.current_seq(run_id) if sub else run_row["last_seq"]
+        yield to_sse(Hello(run_id=run_id, status=status, last_seq=last_seq or 0))
+
+        # 2. Replay from the log.
+        last = after
+        async for seq, event in run_log.read_after(run_id, after):
+            if await request.is_disconnected():
+                return
+            yield to_sse(event, seq)
+            last = seq
+            if event.type in TERMINAL_TYPES:
+                return
+
+        if sub is None:
+            # Finished run whose terminal is missing from the log: close the stream anyway.
+            factory = _TERMINAL_BY_STATUS.get(run_row["status"])
+            if factory:
+                yield to_sse(factory())                    # no id: not part of the log
+            return
+
+        # 3. Live, dropping anything the replay already delivered.
+        next_item = asyncio.create_task(sub.queue.get())
+        while True:
+            done, _ = await asyncio.wait({next_item}, timeout=HEARTBEAT_SEC)
+            if await request.is_disconnected():
+                return
+            if not done:
+                yield to_sse(Heartbeat())
+                continue
+            item = next_item.result()
+            if item is OVERFLOW or item is CLOSED:
+                return                                     # client rejoins with Last-Event-ID
+            next_item = asyncio.create_task(sub.queue.get())
+            seq, event = item
+            if seq <= last:
+                continue
+            yield to_sse(event, seq)
+            last = seq
+            if event.type in TERMINAL_TYPES:
+                return
+    finally:
+        if next_item is not None:
+            next_item.cancel()
+        if sub is not None:
+            bus.unsubscribe(run_id, sub)
+
+
+@router.get("/runs/{run_id}/stream")
+async def run_stream(
+    request: Request,
+    run_id: str,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    user_id: str = Depends(get_current_user),
+):
+    try:
+        uuid.UUID(run_id)
+    except ValueError:
+        raise _NOT_FOUND
+    run_row = await request.app.state.run_log.get_run(run_id, user_id)
+    if run_row is None:
+        raise _NOT_FOUND
+    return EventSourceResponse(
+        _read_run(request, run_id, run_row, _parse_last_event_id(last_event_id)),
+        headers=SSE_HEADERS,
+    )
 
 @router.post("/chat/stream")
 async def stream_chat(request: Request, body: ChatRequest, user_id: str = Depends(get_current_user)):
