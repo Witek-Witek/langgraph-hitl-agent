@@ -41,7 +41,7 @@ async def lifespan(app: FastAPI):
         app.state.graph = build_graph(checkpointer=cp)
         app.state.threads = ThreadsRepo(pool)
         app.state.broadcaster = Broadcaster()
-        app.state.runs = RunManager(app.state.graph, run_log, app.state.broadcaster)
+        app.state.runs = RunManager(app.state.graph, app.state.run_log, app.state.broadcaster)
 
         log.info("Graph compiled, pool opened, registry ready, API starting up: %s", config_banner())
         

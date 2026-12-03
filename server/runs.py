@@ -76,6 +76,11 @@ class RunManager:
     def is_active(self, run_id: str) -> bool:
         return run_id in self._by_id
 
+    def active_for(self, key: str) -> str | None:
+        """run_id of the active run on this scoped thread key, if any."""
+        h = self._by_key.get(key)
+        return h.run_id if h else None
+
     def current_seq(self, run_id: str) -> int | None:
         h = self._by_id.get(run_id)
         return h.seq if h else None
