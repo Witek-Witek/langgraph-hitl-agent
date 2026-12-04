@@ -42,6 +42,12 @@ def _llm_for(key: str):
 ROLES_REQUIRING_TOOLS = {"profil:fast", "profil:balanced", "profil:deep", "rola:main", "rola:distiller", "rola:classifier"}
 
 
+def _query(sql: str, params=()):
+    import psycopg
+    with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as conn:
+        return conn.execute(sql, params).fetchall()
+    
+
 def _worst(a: Level, b: Level) -> Level:
     return a if _ORDER[a] >= _ORDER[b] else b
 
@@ -90,25 +96,16 @@ def check_env() -> Result:
 
 
 def check_database() -> Result:
-    import psycopg
-
-    uri = os.environ.get("DATABASE_URL")
-    if not uri:
+    if not os.environ.get("DATABASE_URL"):
         return "FAIL", ["brak DATABASE_URL"]
-
     t0 = time.perf_counter()
     try:
-        with psycopg.connect(uri, connect_timeout=10) as conn:
-            conn.execute("select 1").fetchone()
-            row = conn.execute(
-                "select count(*) from information_schema.tables "
-                "where table_name = 'checkpoints'"
-            ).fetchone()
-        dt = time.perf_counter() - t0
-        tables = "są" if (row and row[0]) else "brak (utworzy setup() przy starcie)"
-        return "OK", [f"połączenie OK ({dt:.2f}s), tabele checkpointera: {tables}"]
+        (reg,) = _query("select to_regclass('public.checkpoints')")[0]
     except Exception as e:
         return "FAIL", [f"{type(e).__name__} — sprawdź DATABASE_URL"]
+    dt = time.perf_counter() - t0
+    tables = "są" if reg else "brak (utworzy setup() przy starcie)"
+    return "OK", [f"połączenie OK ({dt:.2f}s), tabele checkpointera: {tables}"]
 
 
 def check_auth_jwks() -> Result:
@@ -131,27 +128,22 @@ def check_auth_jwks() -> Result:
 
 
 def check_db_threads_table() -> Result:
-    import psycopg
     try:
-        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as conn:
-            row = conn.execute("select to_regclass('public.threads')").fetchone()
+        (reg,) = _query("select to_regclass('public.threads')")[0]
     except Exception as e:
         return "FAIL", [f"{type(e).__name__} — sprawdź DATABASE_URL"]
-    if not row or row[0] is None:
+    if reg is None:
         return "FAIL", ["tabela threads nie istnieje — uruchom sql/001_threads_and_rls.sql"]
     return "OK", ["tabela threads istnieje"]
 
 
 def check_db_rls_public() -> Result:
-    import psycopg
     try:
-        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as conn:
-            rows = conn.execute(
-                "select c.relname from pg_class c "
-                "join pg_namespace n on n.oid = c.relnamespace "
-                "where n.nspname = 'public' and c.relkind in ('r', 'p') "
-                "and not c.relrowsecurity order by c.relname"
-            ).fetchall()
+        rows = _query(
+            "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = 'public' and c.relkind in ('r', 'p') "
+            "and not c.relrowsecurity order by c.relname"
+        )
     except Exception as e:
         return "FAIL", [f"{type(e).__name__} — sprawdź DATABASE_URL"]
     if rows:
@@ -277,6 +269,38 @@ def check_langsmith() -> Result:
         return "WARN", [f"{type(e).__name__} — sprawdź klucz i LANGSMITH_ENDPOINT (region EU!)"]
 
 
+def check_db_run_log() -> Result:
+    try:
+        runs, run_events, has_index = _query(
+            "select to_regclass('public.runs'), to_regclass('public.run_events'), "
+            "exists(select 1 from pg_indexes where schemaname = 'public' "
+            "and indexname = 'uq_runs_one_running_per_thread')"
+        )[0]
+    except Exception as e:
+        return "FAIL", [f"{type(e).__name__} — check DATABASE_URL"]
+    missing = [name for name, reg in (("runs", runs), ("run_events", run_events)) if reg is None]
+    if missing:
+        return "FAIL", [f"missing tables: {', '.join(missing)} — run sql/002_runs_and_events.sql"]
+    if not has_index:
+        return "FAIL", ["missing index uq_runs_one_running_per_thread — one-run-per-thread is not enforced"]
+    return "OK", ["runs, run_events and one-running-run index present"]
+
+
+def check_db_api_grants() -> Result:
+    try:
+        rows = _query(
+            "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = 'public' and c.relkind in ('r', 'p') and ("
+            " has_table_privilege('anon', c.oid, 'select,insert,update,delete,truncate') or "
+            " has_table_privilege('authenticated', c.oid, 'select,insert,update,delete,truncate'))"
+        )
+    except Exception as e:
+        return "FAIL", [f"{type(e).__name__} — check DATABASE_URL"]
+    if rows:
+        return "WARN", [f"API roles hold grants on: {', '.join(r[0] for r in rows)} — see sql/003"]
+    return "OK", ["no grants for anon/authenticated on public tables"]
+
+
 # ---------------------------------------------------------------- runner
 
 CHECKS: list[tuple[str, Callable[[], Result], Level]] = [
@@ -284,6 +308,8 @@ CHECKS: list[tuple[str, Callable[[], Result], Level]] = [
     ("Połączenie z bazą",         check_database,         "FAIL"),
     ("Tabela rejestru wątków",    check_db_threads_table, "FAIL"),
     ("RLS na schemacie public",   check_db_rls_public,    "FAIL"),
+    ("Run log tables",            check_db_run_log,       "FAIL"),
+    ("API role grants",           check_db_api_grants,    "WARN"),
     ("Klucze weryfikacji (JWKS)", check_auth_jwks,        "FAIL"),
     ("Katalog roboczy narzędzi",  check_workspace,        "FAIL"),
     ("Zdolności modeli",          check_models,           "FAIL"),
