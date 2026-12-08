@@ -1,0 +1,177 @@
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "04b3d274-26f3-47fa-8e0c-7cd15725e402", "status": "waiting_gate", "last_seq": 9}}
+{"event": "token", "id": 1, "data": {"content": "I'll get"}}
+{"event": "token", "id": 2, "data": {"content": " the current UTC time and save"}}
+{"event": "token", "id": 3, "data": {"content": " it as a note."}}
+{"event": "tool_start", "id": 4, "data": {"id": "call-e15236ac-7ecc-4685-836d-8be23d59472e", "name": "get_time", "args": {}}}
+{"event": "tool_end", "id": 5, "data": {"id": "call-e15236ac-7ecc-4685-836d-8be23d59472e", "name": "get_time", "result": "2026-12-08T19:50:35+00:00", "status": "ok"}}
+{"event": "token", "id": 6, "data": {"content": "Now I'll save this"}}
+{"event": "token", "id": 7, "data": {"content": " UTC time as a note:"}}
+{"event": "tool_start", "id": 8, "data": {"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:50:35+00:00\n\nNote: Tokyo is in Japan Standard Time (JST) zone, which is UTC+9. To get Tokyo time, add 9 hours to this UTC time."}}}
+{"event": "gate", "id": 9, "data": {"gate_type": "tool_approval", "question": "Zatwierdzić wywołanie narzędzi z efektami ubocznymi?", "calls": [{"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:50:35+00:00\n\nNote: Tokyo is in Japan Standard Time (JST) zone, which is UTC+9. To get Tokyo time, add 9 hours to this UTC time."}, "sensitive": true}]}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "28d95c3f-42ee-4a02-b92d-1aed9a2dff3c", "status": "done", "last_seq": 18}}
+{"event": "tool_end", "id": 1, "data": {"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "result": "Zapisano: note_3480f1306b68.txt", "status": "ok"}}
+{"event": "token", "id": 2, "data": {"content": "The current UTC time is 202"}}
+{"event": "token", "id": 3, "data": {"content": "6-12-08T"}}
+{"event": "token", "id": 4, "data": {"content": "19:50:35+"}}
+{"event": "token", "id": 5, "data": {"content": "00:00. I've"}}
+{"event": "token", "id": 6, "data": {"content": " saved this information along with a"}}
+{"event": "token", "id": 7, "data": {"content": " note about Tokyo timezone"}}
+{"event": "token", "id": 8, "data": {"content": " (UTC+9)"}}
+{"event": "token", "id": 9, "data": {"content": " in the file \"note_"}}
+{"event": "token", "id": 10, "data": {"content": "3480f130"}}
+{"event": "token", "id": 11, "data": {"content": "6b68.txt\".\n\nSince"}}
+{"event": "token", "id": 12, "data": {"content": " I don't have access to"}}
+{"event": "token", "id": 13, "data": {"content": " timezone conversion tools, I"}}
+{"event": "token", "id": 14, "data": {"content": " can only provide the"}}
+{"event": "token", "id": 15, "data": {"content": " UTC time directly. Tokyo time would be"}}
+{"event": "token", "id": 16, "data": {"content": " approximately 9 hours ahead of"}}
+{"event": "token", "id": 17, "data": {"content": " this UTC time."}}
+{"event": "done", "id": 18, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "fdfcd3c2-bddd-4aac-a4da-a7d2eb41f367", "status": "cancelled", "last_seq": 5}}
+{"event": "token", "id": 1, "data": {"content": "I'll write a "}}
+{"event": "token", "id": 2, "data": {"content": "400-word story about a lighthouse"}}
+{"event": "token", "id": 3, "data": {"content": " and save it as a note"}}
+{"event": "token", "id": 4, "data": {"content": "."}}
+{"event": "cancelled", "id": 5, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "83650169-9860-43c9-b896-7b3fd02dc685", "status": "done", "last_seq": 10}}
+{"event": "token", "id": 1, "data": {"content": "I don't have the"}}
+{"event": "token", "id": 2, "data": {"content": " capability to write creative stories or"}}
+{"event": "token", "id": 3, "data": {"content": " generate long-form content. The tools available to me are"}}
+{"event": "token", "id": 4, "data": {"content": " limited to getting the current time and saving text notes to"}}
+{"event": "token", "id": 5, "data": {"content": " disk.\n\nFor"}}
+{"event": "token", "id": 6, "data": {"content": " a 400-word story about a lighthouse, you might"}}
+{"event": "token", "id": 7, "data": {"content": " want to use a dedicated writing tool or AI writing"}}
+{"event": "token", "id": 8, "data": {"content": " assistant that specializes in creative"}}
+{"event": "token", "id": 9, "data": {"content": " content generation."}}
+{"event": "done", "id": 10, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "6d5be977-4fa4-498f-90de-2349c313ed80", "status": "waiting_gate", "last_seq": 8}}
+{"event": "token", "id": 1, "data": {"content": "I'll get the current"}}
+{"event": "token", "id": 2, "data": {"content": " UTC time and save it as a note."}}
+{"event": "tool_start", "id": 3, "data": {"id": "call-29554e07-c4ad-4ae5-88b4-557994672234", "name": "get_time", "args": {}}}
+{"event": "tool_end", "id": 4, "data": {"id": "call-29554e07-c4ad-4ae5-88b4-557994672234", "name": "get_time", "result": "2026-12-08T19:52:44+00:00", "status": "ok"}}
+{"event": "token", "id": 5, "data": {"content": "Now I'll save this"}}
+{"event": "token", "id": 6, "data": {"content": " UTC time as a note:"}}
+{"event": "tool_start", "id": 7, "data": {"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:52:44+00:00\n\nNote: Tokyo operates on Japan Standard Time (JST), which is UTC+9 hours. To calculate Tokyo time from UTC, add 9 hours."}}}
+{"event": "gate", "id": 8, "data": {"gate_type": "tool_approval", "question": "Zatwierdzić wywołanie narzędzi z efektami ubocznymi?", "calls": [{"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:52:44+00:00\n\nNote: Tokyo operates on Japan Standard Time (JST), which is UTC+9 hours. To calculate Tokyo time from UTC, add 9 hours."}, "sensitive": true}]}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "f6af8536-08ba-4056-ba2f-36a048251d10", "status": "done", "last_seq": 3}}
+{"event": "tool_end", "id": 1, "data": {"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "result": "Odmowa użytkownika — narzędzie nie zostało wywołane.", "status": "error"}}
+{"event": "token", "id": 2, "data": {"content": "Odmowa użytkownika — narzędzie nie zostało wywołane."}}
+{"event": "done", "id": 3, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "04b3d274-26f3-47fa-8e0c-7cd15725e402", "status": "waiting_gate", "last_seq": 9}}
+{"event": "token", "id": 1, "data": {"content": "I'll get"}}
+{"event": "token", "id": 2, "data": {"content": " the current UTC time and save"}}
+{"event": "token", "id": 3, "data": {"content": " it as a note."}}
+{"event": "tool_start", "id": 4, "data": {"id": "call-e15236ac-7ecc-4685-836d-8be23d59472e", "name": "get_time", "args": {}}}
+{"event": "tool_end", "id": 5, "data": {"id": "call-e15236ac-7ecc-4685-836d-8be23d59472e", "name": "get_time", "result": "2026-12-08T19:50:35+00:00", "status": "ok"}}
+{"event": "token", "id": 6, "data": {"content": "Now I'll save this"}}
+{"event": "token", "id": 7, "data": {"content": " UTC time as a note:"}}
+{"event": "tool_start", "id": 8, "data": {"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:50:35+00:00\n\nNote: Tokyo is in Japan Standard Time (JST) zone, which is UTC+9. To get Tokyo time, add 9 hours to this UTC time."}}}
+{"event": "gate", "id": 9, "data": {"gate_type": "tool_approval", "question": "Zatwierdzić wywołanie narzędzi z efektami ubocznymi?", "calls": [{"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:50:35+00:00\n\nNote: Tokyo is in Japan Standard Time (JST) zone, which is UTC+9. To get Tokyo time, add 9 hours to this UTC time."}, "sensitive": true}]}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "28d95c3f-42ee-4a02-b92d-1aed9a2dff3c", "status": "done", "last_seq": 18}}
+{"event": "tool_end", "id": 1, "data": {"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "result": "Zapisano: note_3480f1306b68.txt", "status": "ok"}}
+{"event": "token", "id": 2, "data": {"content": "The current UTC time is 202"}}
+{"event": "token", "id": 3, "data": {"content": "6-12-08T"}}
+{"event": "token", "id": 4, "data": {"content": "19:50:35+"}}
+{"event": "token", "id": 5, "data": {"content": "00:00. I've"}}
+{"event": "token", "id": 6, "data": {"content": " saved this information along with a"}}
+{"event": "token", "id": 7, "data": {"content": " note about Tokyo timezone"}}
+{"event": "token", "id": 8, "data": {"content": " (UTC+9)"}}
+{"event": "token", "id": 9, "data": {"content": " in the file \"note_"}}
+{"event": "token", "id": 10, "data": {"content": "3480f130"}}
+{"event": "token", "id": 11, "data": {"content": "6b68.txt\".\n\nSince"}}
+{"event": "token", "id": 12, "data": {"content": " I don't have access to"}}
+{"event": "token", "id": 13, "data": {"content": " timezone conversion tools, I"}}
+{"event": "token", "id": 14, "data": {"content": " can only provide the"}}
+{"event": "token", "id": 15, "data": {"content": " UTC time directly. Tokyo time would be"}}
+{"event": "token", "id": 16, "data": {"content": " approximately 9 hours ahead of"}}
+{"event": "token", "id": 17, "data": {"content": " this UTC time."}}
+{"event": "done", "id": 18, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "fdfcd3c2-bddd-4aac-a4da-a7d2eb41f367", "status": "cancelled", "last_seq": 5}}
+{"event": "token", "id": 1, "data": {"content": "I'll write a "}}
+{"event": "token", "id": 2, "data": {"content": "400-word story about a lighthouse"}}
+{"event": "token", "id": 3, "data": {"content": " and save it as a note"}}
+{"event": "token", "id": 4, "data": {"content": "."}}
+{"event": "cancelled", "id": 5, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "83650169-9860-43c9-b896-7b3fd02dc685", "status": "done", "last_seq": 10}}
+{"event": "token", "id": 1, "data": {"content": "I don't have the"}}
+{"event": "token", "id": 2, "data": {"content": " capability to write creative stories or"}}
+{"event": "token", "id": 3, "data": {"content": " generate long-form content. The tools available to me are"}}
+{"event": "token", "id": 4, "data": {"content": " limited to getting the current time and saving text notes to"}}
+{"event": "token", "id": 5, "data": {"content": " disk.\n\nFor"}}
+{"event": "token", "id": 6, "data": {"content": " a 400-word story about a lighthouse, you might"}}
+{"event": "token", "id": 7, "data": {"content": " want to use a dedicated writing tool or AI writing"}}
+{"event": "token", "id": 8, "data": {"content": " assistant that specializes in creative"}}
+{"event": "token", "id": 9, "data": {"content": " content generation."}}
+{"event": "done", "id": 10, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "6d5be977-4fa4-498f-90de-2349c313ed80", "status": "waiting_gate", "last_seq": 8}}
+{"event": "token", "id": 1, "data": {"content": "I'll get the current"}}
+{"event": "token", "id": 2, "data": {"content": " UTC time and save it as a note."}}
+{"event": "tool_start", "id": 3, "data": {"id": "call-29554e07-c4ad-4ae5-88b4-557994672234", "name": "get_time", "args": {}}}
+{"event": "tool_end", "id": 4, "data": {"id": "call-29554e07-c4ad-4ae5-88b4-557994672234", "name": "get_time", "result": "2026-12-08T19:52:44+00:00", "status": "ok"}}
+{"event": "token", "id": 5, "data": {"content": "Now I'll save this"}}
+{"event": "token", "id": 6, "data": {"content": " UTC time as a note:"}}
+{"event": "tool_start", "id": 7, "data": {"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:52:44+00:00\n\nNote: Tokyo operates on Japan Standard Time (JST), which is UTC+9 hours. To calculate Tokyo time from UTC, add 9 hours."}}}
+{"event": "gate", "id": 8, "data": {"gate_type": "tool_approval", "question": "Zatwierdzić wywołanie narzędzi z efektami ubocznymi?", "calls": [{"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:52:44+00:00\n\nNote: Tokyo operates on Japan Standard Time (JST), which is UTC+9 hours. To calculate Tokyo time from UTC, add 9 hours."}, "sensitive": true}]}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "f6af8536-08ba-4056-ba2f-36a048251d10", "status": "done", "last_seq": 3}}
+{"event": "tool_end", "id": 1, "data": {"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "result": "Odmowa użytkownika — narzędzie nie zostało wywołane.", "status": "error"}}
+{"event": "token", "id": 2, "data": {"content": "Odmowa użytkownika — narzędzie nie zostało wywołane."}}
+{"event": "done", "id": 3, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "04b3d274-26f3-47fa-8e0c-7cd15725e402", "status": "waiting_gate", "last_seq": 9}}
+{"event": "token", "id": 1, "data": {"content": "I'll get"}}
+{"event": "token", "id": 2, "data": {"content": " the current UTC time and save"}}
+{"event": "token", "id": 3, "data": {"content": " it as a note."}}
+{"event": "tool_start", "id": 4, "data": {"id": "call-e15236ac-7ecc-4685-836d-8be23d59472e", "name": "get_time", "args": {}}}
+{"event": "tool_end", "id": 5, "data": {"id": "call-e15236ac-7ecc-4685-836d-8be23d59472e", "name": "get_time", "result": "2026-12-08T19:50:35+00:00", "status": "ok"}}
+{"event": "token", "id": 6, "data": {"content": "Now I'll save this"}}
+{"event": "token", "id": 7, "data": {"content": " UTC time as a note:"}}
+{"event": "tool_start", "id": 8, "data": {"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:50:35+00:00\n\nNote: Tokyo is in Japan Standard Time (JST) zone, which is UTC+9. To get Tokyo time, add 9 hours to this UTC time."}}}
+{"event": "gate", "id": 9, "data": {"gate_type": "tool_approval", "question": "Zatwierdzić wywołanie narzędzi z efektami ubocznymi?", "calls": [{"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:50:35+00:00\n\nNote: Tokyo is in Japan Standard Time (JST) zone, which is UTC+9. To get Tokyo time, add 9 hours to this UTC time."}, "sensitive": true}]}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "28d95c3f-42ee-4a02-b92d-1aed9a2dff3c", "status": "done", "last_seq": 18}}
+{"event": "tool_end", "id": 1, "data": {"id": "call-f508a818-c879-4086-b486-6ee419f60d6c", "name": "save_note", "result": "Zapisano: note_3480f1306b68.txt", "status": "ok"}}
+{"event": "token", "id": 2, "data": {"content": "The current UTC time is 202"}}
+{"event": "token", "id": 3, "data": {"content": "6-12-08T"}}
+{"event": "token", "id": 4, "data": {"content": "19:50:35+"}}
+{"event": "token", "id": 5, "data": {"content": "00:00. I've"}}
+{"event": "token", "id": 6, "data": {"content": " saved this information along with a"}}
+{"event": "token", "id": 7, "data": {"content": " note about Tokyo timezone"}}
+{"event": "token", "id": 8, "data": {"content": " (UTC+9)"}}
+{"event": "token", "id": 9, "data": {"content": " in the file \"note_"}}
+{"event": "token", "id": 10, "data": {"content": "3480f130"}}
+{"event": "token", "id": 11, "data": {"content": "6b68.txt\".\n\nSince"}}
+{"event": "token", "id": 12, "data": {"content": " I don't have access to"}}
+{"event": "token", "id": 13, "data": {"content": " timezone conversion tools, I"}}
+{"event": "token", "id": 14, "data": {"content": " can only provide the"}}
+{"event": "token", "id": 15, "data": {"content": " UTC time directly. Tokyo time would be"}}
+{"event": "token", "id": 16, "data": {"content": " approximately 9 hours ahead of"}}
+{"event": "token", "id": 17, "data": {"content": " this UTC time."}}
+{"event": "done", "id": 18, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "fdfcd3c2-bddd-4aac-a4da-a7d2eb41f367", "status": "cancelled", "last_seq": 5}}
+{"event": "token", "id": 1, "data": {"content": "I'll write a "}}
+{"event": "token", "id": 2, "data": {"content": "400-word story about a lighthouse"}}
+{"event": "token", "id": 3, "data": {"content": " and save it as a note"}}
+{"event": "token", "id": 4, "data": {"content": "."}}
+{"event": "cancelled", "id": 5, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "83650169-9860-43c9-b896-7b3fd02dc685", "status": "done", "last_seq": 10}}
+{"event": "token", "id": 1, "data": {"content": "I don't have the"}}
+{"event": "token", "id": 2, "data": {"content": " capability to write creative stories or"}}
+{"event": "token", "id": 3, "data": {"content": " generate long-form content. The tools available to me are"}}
+{"event": "token", "id": 4, "data": {"content": " limited to getting the current time and saving text notes to"}}
+{"event": "token", "id": 5, "data": {"content": " disk.\n\nFor"}}
+{"event": "token", "id": 6, "data": {"content": " a 400-word story about a lighthouse, you might"}}
+{"event": "token", "id": 7, "data": {"content": " want to use a dedicated writing tool or AI writing"}}
+{"event": "token", "id": 8, "data": {"content": " assistant that specializes in creative"}}
+{"event": "token", "id": 9, "data": {"content": " content generation."}}
+{"event": "done", "id": 10, "data": {}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "6d5be977-4fa4-498f-90de-2349c313ed80", "status": "waiting_gate", "last_seq": 8}}
+{"event": "token", "id": 1, "data": {"content": "I'll get the current"}}
+{"event": "token", "id": 2, "data": {"content": " UTC time and save it as a note."}}
+{"event": "tool_start", "id": 3, "data": {"id": "call-29554e07-c4ad-4ae5-88b4-557994672234", "name": "get_time", "args": {}}}
+{"event": "tool_end", "id": 4, "data": {"id": "call-29554e07-c4ad-4ae5-88b4-557994672234", "name": "get_time", "result": "2026-12-08T19:52:44+00:00", "status": "ok"}}
+{"event": "token", "id": 5, "data": {"content": "Now I'll save this"}}
+{"event": "token", "id": 6, "data": {"content": " UTC time as a note:"}}
+{"event": "tool_start", "id": 7, "data": {"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:52:44+00:00\n\nNote: Tokyo operates on Japan Standard Time (JST), which is UTC+9 hours. To calculate Tokyo time from UTC, add 9 hours."}}}
+{"event": "gate", "id": 8, "data": {"gate_type": "tool_approval", "question": "Zatwierdzić wywołanie narzędzi z efektami ubocznymi?", "calls": [{"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "args": {"text": "Current UTC time: 2026-12-08T19:52:44+00:00\n\nNote: Tokyo operates on Japan Standard Time (JST), which is UTC+9 hours. To calculate Tokyo time from UTC, add 9 hours."}, "sensitive": true}]}}
+{"event": "hello", "id": null, "data": {"contract_version": "2.0", "run_id": "f6af8536-08ba-4056-ba2f-36a048251d10", "status": "done", "last_seq": 3}}
+{"event": "tool_end", "id": 1, "data": {"id": "call-52ed03fd-68fa-4dcd-a1bb-edb50039cd23", "name": "save_note", "result": "Odmowa użytkownika — narzędzie nie zostało wywołane.", "status": "error"}}
+{"event": "token", "id": 2, "data": {"content": "Odmowa użytkownika — narzędzie nie zostało wywołane."}}
+{"event": "done", "id": 3, "data": {}}
