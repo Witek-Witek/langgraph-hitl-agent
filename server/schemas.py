@@ -10,6 +10,7 @@ class _WithContext(BaseModel):
     """Wspólne pola kontekstu uruchomienia. Puste = domyślne z konfiguracji serwera."""
     profile: str = Field(default="", max_length=32)
     persona: str = Field(default="", max_length=32)
+    expected_last_run_id: str | None = None
 
     @field_validator("profile")
     @classmethod

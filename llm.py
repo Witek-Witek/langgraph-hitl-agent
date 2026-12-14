@@ -12,19 +12,19 @@ CUSTOM_PREFIX = "custom:"
 # Modele:  openai:gpt-4o-mini
 MODEL_PROFILES = {
     "fast": {
-        "spec": "openai:gpt-5-nano",
-        "label": "Szybki",
+        "spec": "openai:gpt-6-luna",
+        "label": "Szybki-GPT",
         "supports_temperature": False,
     },
     "balanced": {
         "spec": "openrouter:deepseek/deepseek-chat-v3.1",
-        "label": "Zbalansowany",
+        "label": "Zbalansowany-DS",
         "supports_temperature": True,
         "temperature": 0.2,
     },
     "deep": {
         "spec": "anthropic:claude-haiku-4-5-20251001",
-        "label": "Dokładny",
+        "label": "Dokładny-HK",
         "supports_temperature": True,
         "temperature": 0.0,
     },

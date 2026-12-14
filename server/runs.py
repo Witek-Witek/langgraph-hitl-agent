@@ -39,6 +39,7 @@ class RunHandle:
     text_buf: list[str] = field(default_factory=list)
     buf_since: float = 0.0
     db_ms: float = 0.0                         # time spent in log writes (for T-12)
+    history_cutoff: int = 0                    # messages before this index predate the run
 
 
 class RunManager:
@@ -51,7 +52,7 @@ class RunManager:
 
     # --- lifecycle ---------------------------------------------------------------
 
-    async def start(self, *, user_id, thread_id, kind, graph_input, config, ctx) -> str:
+    async def start(self, *, user_id, thread_id, kind, graph_input, config, ctx, history_cutoff: int) -> str:
         key = config["configurable"]["thread_id"]
         if (h := self._by_key.get(key)) is not None:            # fast path
             raise RunConflict(h.run_id)
@@ -66,7 +67,7 @@ class RunManager:
             await self._log.interrupt_stale(c.active_run_id)
             await self._log.create_run(run_id, user_id, thread_id, kind)
 
-        handle = RunHandle(run_id=run_id, user_id=user_id, thread_id=thread_id, key=key)
+        handle = RunHandle(run_id=run_id, user_id=user_id, thread_id=thread_id, key=key, history_cutoff=history_cutoff)
         self._by_key[key] = handle
         self._by_id[run_id] = handle
         config = {**config, "metadata": {**config.get("metadata", {}), "run_id": run_id}}
@@ -80,6 +81,10 @@ class RunManager:
         """run_id of the active run on this scoped thread key, if any."""
         h = self._by_key.get(key)
         return h.run_id if h else None
+
+    def active_info(self, key: str) -> dict | None:
+        h = self._by_key.get(key)
+        return {"run_id": h.run_id, "history_cutoff": h.history_cutoff} if h else None   
 
     def current_seq(self, run_id: str) -> int | None:
         h = self._by_id.get(run_id)

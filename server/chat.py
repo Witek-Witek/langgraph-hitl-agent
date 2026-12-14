@@ -3,7 +3,7 @@ import asyncio
 import logging
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request, Body, Depends, Header
+from fastapi import APIRouter, HTTPException, Request, Depends, Header
 from fastapi.responses import JSONResponse
 from langgraph.types import Command
 from langchain_core.messages import HumanMessage, ToolMessage
@@ -16,7 +16,7 @@ from prompts import resolve_persona, public_personas
 from auth import get_current_user
 from server.scoping import scoped_thread_id
 from server.events import CONTRACT_VERSION, TERMINAL_TYPES, Cancelled, Done, Error, Heartbeat, Hello, Interrupted, to_sse
-from server.translate import pending_kind, gate_payload, terminal_event, text_of
+from server.translate import pending_kind, terminal_event, text_of
 from server.run_log import CLOSED, OVERFLOW, RunConflict
 from server.events import to_payload
 
@@ -76,71 +76,28 @@ def _active_run(request: Request, config: dict) -> str | None:
     return request.app.state.runs.active_for(config["configurable"]["thread_id"])
 
 
+async def _stale(request: Request, user_id: str, thread_id: str, expected: str | None) -> JSONResponse | None:
+    last = await request.app.state.run_log.latest_run(user_id, thread_id)
+    latest_id = str(last["run_id"]) if last else None
+    if expected != latest_id:
+        return JSONResponse(status_code=409, content={
+            "detail": "Thread changed since it was loaded.", "stale": True, "latest_run_id": latest_id,
+        })
+    return None
+
+
 async def _start(request: Request, *, user_id: str, thread_id: str, kind: str,
-                 graph_input, config: dict, ctx: RunContext) -> JSONResponse:
+                 graph_input, config: dict, ctx: RunContext, history_cutoff: int) -> JSONResponse:
     await request.app.state.threads.touch(user_id, thread_id)
     try:
         run_id = await request.app.state.runs.start(
             user_id=user_id, thread_id=thread_id, kind=kind,
-            graph_input=graph_input, config=config, ctx=ctx,
+            graph_input=graph_input, config=config, ctx=ctx, 
+            history_cutoff=history_cutoff,
         )
     except RunConflict as c:
         return _conflict(c.active_run_id)
     return JSONResponse(status_code=202, content={"run_id": run_id})
-
-
-# async def stream_run(request: Request, graph, config, graph_input, ctx: RunContext):
-
-#     queue: asyncio.Queue = asyncio.Queue()
-
-#     async def heartbeat_worker():
-#         while True:
-#             await asyncio.sleep(HEARTBEAT_SEC)
-#             await queue.put(to_sse(Heartbeat())) 
-
-#     hb = asyncio.create_task(heartbeat_worker())
-#     agen = graph.astream(graph_input, config, context=ctx, stream_mode=["messages", "updates"])
-
-#     next_chunk = asyncio.create_task(anext(agen))
-#     next_beat = asyncio.create_task(queue.get())
-    
-#     try:
-#         while True:
-#             done, _ = await asyncio.wait(
-#                 {next_chunk, next_beat}, return_when=asyncio.FIRST_COMPLETED
-#             )
-
-#             if next_beat in done:
-#                 if await request.is_disconnected():
-#                     return
-#                 yield next_beat.result()
-#                 next_beat = asyncio.create_task(queue.get())
-
-#             if next_chunk in done:
-#                 if await request.is_disconnected():
-#                     return
-#                 try:
-#                     mode, payload = next_chunk.result()
-#                 except StopAsyncIteration:
-#                     break
-#                 for event in translate(mode, payload):
-#                     yield to_sse(event)
-#                 next_chunk = asyncio.create_task(anext(agen))
-
-#         snap = await graph.aget_state(config)
-#         yield to_sse(terminal_event(snap))
-    
-#     except Exception as e:
-#         import traceback; traceback.print_exc()      # ← tymczasowo, redundacja z log.exception, do logu serwera
-#         log.exception("stream failed")
-#         yield to_sse(Error(error=type(e).__name__))
-
-#     finally:
-#         hb.cancel()
-#         for fut in (next_chunk, next_beat):
-#             fut.cancel()
-#         await asyncio.gather(hb, next_chunk, next_beat, return_exceptions=True)
-#         await agen.aclose()
 
 
 async def _read_run(request: Request, run_id: str, run_row: dict, after: int):
@@ -237,17 +194,21 @@ async def chat(request: Request, body: ChatRequest, user_id: str = Depends(get_c
     ctx = _ctx(body.profile, body.persona)
     config = await _thread_config(request, user_id, body.thread_id, ctx)
     if (active := _active_run(request, config)) is not None:
-        return _conflict(active)                                   # before the checkpoint guard
-
-    kind = pending_kind(await request.app.state.graph.aget_state(config))
+        return _conflict(active)
+    if (resp := await _stale(request, user_id, body.thread_id, body.expected_last_run_id)) is not None:
+        return resp
+    
+    snap = await request.app.state.graph.aget_state(config)
+    kind = pending_kind(snap)
     if kind == "gate":
         raise HTTPException(409, "Thread is waiting for a decision — use /resume.")
     if kind == "execution":
         raise HTTPException(409, _BUSY)
-
+    
+    cutoff = len(snap.values.get("messages", [])) + 1        # +1: the user's message is shown from history
     return await _start(request, user_id=user_id, thread_id=body.thread_id, kind="message",
                         graph_input={"messages": [HumanMessage(content=body.message)]},
-                        config=config, ctx=ctx)
+                        config=config, ctx=ctx, history_cutoff=cutoff)
 
 
 @router.post("/threads/{thread_id}/resume")
@@ -255,14 +216,20 @@ async def resume(request: Request, thread_id: str, body: ResumeRequest,
                  user_id: str = Depends(get_current_user)) -> JSONResponse:
     ctx = _ctx(body.profile, body.persona)
     config = await _thread_config(request, user_id, thread_id, ctx)
+
     if (active := _active_run(request, config)) is not None:
         return _conflict(active)
-    if pending_kind(await request.app.state.graph.aget_state(config)) != "gate":
+    if (resp := await _stale(request, user_id, thread_id, body.expected_last_run_id)) is not None:
+        return resp
+    
+    snap = await request.app.state.graph.aget_state(config)
+    if pending_kind(snap) != "gate":
         raise HTTPException(409, "Thread is not waiting for a decision.")
 
+    cutoff = len(snap.values.get("messages", []))
     return await _start(request, user_id=user_id, thread_id=thread_id, kind="resume",
                         graph_input=Command(resume={"action": body.action, "note": body.note}),
-                        config=config, ctx=ctx)
+                        config=config, ctx=ctx, history_cutoff=cutoff)
 
 
 @router.post("/threads/{thread_id}/finish")
@@ -270,84 +237,29 @@ async def finish(request: Request, thread_id: str, body: FinishRequest,
                  user_id: str = Depends(get_current_user)) -> JSONResponse:
     ctx = _ctx(body.profile, body.persona)
     config = await _thread_config(request, user_id, thread_id, ctx)
+    
     if (active := _active_run(request, config)) is not None:
         return _conflict(active)
-    if pending_kind(await request.app.state.graph.aget_state(config)) != "execution":
+    if (resp := await _stale(request, user_id, thread_id, body.expected_last_run_id)) is not None:
+        return resp
+    
+    snap = await request.app.state.graph.aget_state(config)
+    if pending_kind(snap) != "execution":
         raise HTTPException(409, "Thread has no interrupted run to finish.")
 
+    cutoff = len(snap.values.get("messages", []))
     return await _start(request, user_id=user_id, thread_id=thread_id, kind="finish",
-                        graph_input=None, config=config, ctx=ctx)
-
-
-# @router.post("/chat/stream")
-# async def stream_chat(request: Request, body: ChatRequest, user_id: str = Depends(get_current_user)):
-#     graph = request.app.state.graph
-#     ctx = _ctx(body.profile, body.persona)
-#     config = await _thread_config(request, user_id, body.thread_id, ctx)
-
-#     snap = await graph.aget_state(config)
-#     kind = pending_kind(snap)
-#     if kind == "execution":
-#         raise HTTPException(status_code=409, detail=_BUSY)
-#     if kind == "gate":
-#         raise HTTPException(status_code=409, detail="Wątek oczekuje na decyzję — użyj /resume.")
-
-#     await request.app.state.threads.touch(user_id, body.thread_id)
-#     graph_input = {"messages": [HumanMessage(content=body.message)]}
-#     return EventSourceResponse(
-#         stream_run(request, graph, config, graph_input, ctx),
-#         headers=SSE_HEADERS,
-#     )
-
-
-# @router.post("/threads/{thread_id}/resume")
-# async def resume_thread(request: Request, thread_id: str, body: ResumeRequest, user_id: str = Depends(get_current_user)):
-#     graph = request.app.state.graph
-#     ctx = _ctx(body.profile, body.persona)
-#     config = await _thread_config(request, user_id, thread_id, ctx)
-
-#     snap = await graph.aget_state(config)
-#     if pending_kind(snap) != "gate":
-#         raise HTTPException(status_code=409, detail="Wątek nie oczekuje na decyzję.")
-
-#     await request.app.state.threads.touch(user_id, thread_id)
-#     decision = {"action": body.action, "note": body.note}
-#     return EventSourceResponse(
-#         stream_run(request, graph, config, Command(resume=decision), ctx),
-#         headers=SSE_HEADERS
-#     )
-
-
-# @router.post("/threads/{thread_id}/finish")
-# async def finish_thread(
-#     request: Request, 
-#     thread_id: str, 
-#     body: FinishRequest = Body(default_factory=FinishRequest), 
-#     user_id: str = Depends(get_current_user)
-#     ):
-#     graph = request.app.state.graph
-#     ctx = _ctx(body.profile, body.persona)
-#     config = await _thread_config(request, user_id, thread_id, ctx)
-    
-#     snap = await graph.aget_state(config)
-#     if pending_kind(snap) != "execution":
-#         raise HTTPException(status_code=409, detail="Brak przerwanego wykonania do dokończenia.")
-#     await request.app.state.threads.touch(user_id, thread_id)
-#     return EventSourceResponse(
-#         stream_run(request, graph, config, None, ctx),
-#         headers=SSE_HEADERS,
-#     )
+                        graph_input=None, config=config, ctx=ctx, history_cutoff=cutoff)
 
 
 @router.get("/threads/{thread_id}/state")
 async def get_thread_state(request: Request, thread_id: str, user_id: str = Depends(get_current_user)):
-    graph = request.app.state.graph
     config = await _thread_config(request, user_id, thread_id)
-    snap = await graph.aget_state(config)
+    snap = await request.app.state.graph.aget_state(config)
     kind = pending_kind(snap)
     pending = list(snap.next)
-    active = _active_run(request, config)
-    last = await request.app.state.run_log.latest_run(user_id, thread_id)    
+    last = await request.app.state.run_log.latest_run(user_id, thread_id)   
+    info = request.app.state.runs.active_info(config["configurable"]["thread_id"]) 
     return {
         "thread_id": thread_id,
         "pending_kind": kind,                                    # None | "gate" | "execution"
@@ -355,16 +267,16 @@ async def get_thread_state(request: Request, thread_id: str, user_id: str = Depe
         "side_effects_possible": bool(set(pending) & SIDE_EFFECT_NODES),
         "next": pending,
         "gate": to_payload(terminal_event(snap)) if kind == "gate" else None,
-        "active_run_id": active,
+        "active_run_id": info["run_id"] if info else None,
+        "history_cutoff": info["history_cutoff"] if info else None,
         "last_run": {"run_id": str(last["run_id"]), "status": last["status"]} if last else None,
     }
 
 
 @router.get("/threads/{thread_id}/history")
 async def get_history(request: Request, thread_id: str, user_id: str = Depends(get_current_user)):
-    graph = request.app.state.graph
     config = await _thread_config(request, user_id, thread_id)
-    snap = await graph.aget_state(config)
+    snap = await request.app.state.graph.aget_state(config)
     messages = snap.values.get("messages", [])
 
     # Argumenty żyją w AIMessage.tool_calls, wynik w ToolMessage — parujemy po id.
