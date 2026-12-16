@@ -1,4 +1,4 @@
-﻿import os
+import os
 import asyncio
 import logging
 import uuid
@@ -15,16 +15,15 @@ from llm import resolve_profile, public_profiles
 from prompts import resolve_persona, public_personas
 from auth import get_current_user
 from server.scoping import scoped_thread_id
-from server.events import CONTRACT_VERSION, TERMINAL_TYPES, Cancelled, Done, Error, Heartbeat, Hello, Interrupted, to_sse
+from server.events import CONTRACT_VERSION, TERMINAL_TYPES, Cancelled, Done, Error, Heartbeat, Hello, Interrupted, to_sse, to_payload
 from server.translate import pending_kind, terminal_event, text_of
 from server.run_log import CLOSED, OVERFLOW, RunConflict
-from server.events import to_payload
 
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-SIDE_EFFECT_NODES = {"tools"}          # node'y mogące wykonać efekty uboczne
+SIDE_EFFECT_NODES = {"tools"}          # nodes that may perform side effects
 HEARTBEAT_SEC = 15
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 _NOT_FOUND = HTTPException(404, "Not found")
@@ -41,7 +40,7 @@ def _ctx(profile: str = "", persona: str = "") -> RunContext:
 
 async def _thread_config(request: Request, user_id: str, thread_id: str,
                          ctx: RunContext | None = None) -> dict:
-    """Tożsamość → własność → config. Dopiero po tym wolno czytać checkpoint."""
+    """Identity → ownership → config. Only after this may the checkpoint be read."""
     if not await request.app.state.threads.owns(user_id, thread_id):
         raise _NOT_FOUND
     meta = {"user_id": user_id}
@@ -49,7 +48,7 @@ async def _thread_config(request: Request, user_id: str, thread_id: str,
         meta |= {
             "profile": resolve_profile(ctx.profile),
             "persona": resolve_persona(ctx.persona),
-            "profile_requested": ctx.profile or None,   # opcjonalnie: czy użytkownik wybrał
+            "profile_requested": ctx.profile or None,
         }
     return {
         "configurable": {"thread_id": scoped_thread_id(user_id, thread_id)},
@@ -122,6 +121,14 @@ async def _read_run(request: Request, run_id: str, run_row: dict, after: int):
                 return
 
         if sub is None:
+            if run_row["status"] == "running":
+                # Orphan: no task owns it, but the DB says running. Close it, then deliver that terminal.
+                await run_log.interrupt_stale(run_id)
+                async for seq, event in run_log.read_after(run_id, last):
+                    yield to_sse(event, seq)
+                    last = seq
+                    if event.type in TERMINAL_TYPES:
+                        return
             # Finished run whose terminal is missing from the log: close the stream anyway.
             factory = _TERMINAL_BY_STATUS.get(run_row["status"])
             if factory:
@@ -279,7 +286,7 @@ async def get_history(request: Request, thread_id: str, user_id: str = Depends(g
     snap = await request.app.state.graph.aget_state(config)
     messages = snap.values.get("messages", [])
 
-    # Argumenty żyją w AIMessage.tool_calls, wynik w ToolMessage — parujemy po id.
+    # Args live in AIMessage.tool_calls, results in ToolMessage — parse them by id.
     call_args = {
         call["id"]: call.get("args", {})
         for m in messages
@@ -288,7 +295,7 @@ async def get_history(request: Request, thread_id: str, user_id: str = Depends(g
 
     out = []
     for m in messages:
-        item = {"role": m.type, "content": text_of(m.content)}
+        item = {"msg_id": m.id, "role": m.type, "content": text_of(m.content)}
         if isinstance(m, ToolMessage):
             item |= {
                 "id": m.tool_call_id,
@@ -303,7 +310,7 @@ async def get_history(request: Request, thread_id: str, user_id: str = Depends(g
 
 @router.get("/config/options")
 async def config_options(user_id: str = Depends(get_current_user)):
-    """Katalog wyborów dostępnych dla klienta + wersja kontraktu."""
+    """Choices available to the client + contract version."""
     return {
         "contract_version": CONTRACT_VERSION,
         "profiles": public_profiles(),

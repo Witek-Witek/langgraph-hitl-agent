@@ -1,17 +1,19 @@
 # LangGraph HITL Agent
 
-A LangGraph agent served over FastAPI with streaming responses, human approval for tool calls with side effects, and per-user conversation threads persisted in Postgres.
+A LangGraph agent served over FastAPI with resumable streaming, human approval for tool calls with side effects, and per-user conversation threads persisted in Postgres.
 
 The companion web client lives in **[langgraph-hitl-agent-ui](https://github.com/Witek-Witek/langgraph-hitl-agent-ui)**.
 
 ## Highlights
 
-- **Human-in-the-loop approval.** Tool calls marked as sensitive pause the graph with `interrupt()`. The user sees the exact call and arguments, approves or rejects, and the run resumes with `Command(resume=...)`. Rejected calls are closed with error `ToolMessage`s, so the message history stays valid for every provider.
-- **Streaming over SSE.** Tokens, tool start/end, approval requests and completion arrive as typed events. A heartbeat keeps flowing while the model is still thinking, so the client can tell a slow model from a dead connection.
-- **Durable threads.** State is checkpointed in Postgres (`AsyncPostgresSaver` on a connection pool). An interrupted run can be resumed or finished after a server restart.
-- **Authentication and ownership.** Every request carries a Supabase JWT, verified locally against JWKS. Each thread has an owner; ownership is checked before any checkpoint is read, and someone else's thread answers `404`, not `403`.
-- **Provider-agnostic model layer.** Models are resolved from `provider:model` strings with `init_chat_model` (Anthropic, OpenAI, OpenRouter, any OpenAI-compatible endpoint). Switching provider is a configuration change.
-- **Per-request model and persona.** The client picks a model profile and a persona per request through a typed run context (`context_schema`). It sends only catalog keys; the server owns the model specs, API keys and prompts.
+- **Runs decoupled from connections.** A message starts a background run and returns `202 {run_id}` at once. The browser only observes the run: closing the tab, losing Wi-Fi or opening a second tab does not stop or duplicate it.
+- **Resumable streams.** Every event is written to a Postgres event log *before* it is sent. A client reconnects with `Last-Event-ID` and receives exactly what it missed — no gaps, no duplicates.
+- **Human-in-the-loop approval.** Tool calls marked as sensitive pause the graph with `interrupt()`. The user sees the exact calls and arguments, approves or rejects, and the run resumes with `Command(resume=...)`. Rejected calls are closed with error `ToolMessage`s, so the history stays valid for every provider.
+- **One active run per thread**, enforced in memory and by a partial unique index in the database. A second attempt gets `409` with the active `run_id`, so the client can join it instead of failing.
+- **Cancel and recovery.** A run can be cancelled by its owner. Runs cut off by a server restart are marked `interrupted` on startup and can be finished from the last checkpoint.
+- **Typed event contract.** Events are Pydantic models mirrored by zod schemas in the client. Both sides are tested against the same recorded run.
+- **Authentication and ownership.** Every request carries a Supabase JWT, verified locally against JWKS. Someone else's thread or run answers `404`, not `403`.
+- **Provider-agnostic model layer.** Models are resolved from `provider:model` strings with `init_chat_model` (Anthropic, OpenAI, OpenRouter, any OpenAI-compatible endpoint). The client picks a model profile and a persona per request by catalog key; the server owns specs, keys and prompts.
 
 ## Graph
 
@@ -33,9 +35,72 @@ flowchart LR
 - `assistant` runs a ReAct loop with a hard cap on tool iterations.
 - `tool_gate` interrupts only when a batch contains a sensitive tool, and the decision covers the whole batch.
 
+## Runs and readers
+
+```mermaid
+flowchart LR
+  post["POST /chat"] -->|202 run_id| client
+  post --> rm[RunManager]
+  rm -->|asyncio task| graph[graph.astream]
+  graph --> tr[translate]
+  tr --> emit["emit: coalesce tokens"]
+  emit -->|1. persist| log[(run_events)]
+  emit -->|2. publish| bus[Broadcaster]
+  client -->|"GET /runs/{id}/stream + Last-Event-ID"| reader[stream reader]
+  reader -->|subscribe first| bus
+  reader -->|then replay seq > id| log
+```
+
+- **Persist first, then publish.** A replay is always a superset of what any reader has seen live.
+- **Subscribe before replay.** A reader registers for live events, replays the log, then drops live events it already replayed (dedup by `seq`). The reverse order would lose events in the gap.
+- **One writer per run** assigns `seq`, so numbering needs no locks or database sequences.
+- **Bounded reader queues.** A slow reader is disconnected instead of slowing the run; it reconnects and replays from the log.
+- **Token coalescing.** Token chunks are merged for ~50 ms (or 400 characters) before being written, which cuts log rows without visible lag.
+
+## Event contract (v2.0)
+
+Each SSE event has a type (`event:`), a JSON body (`data:`) and, for logged events, an `id:` equal to its `seq` in the run.
+
+| Event | Logged (`id`) | Terminal | Meaning |
+|---|---|---|---|
+| `hello` | no | | First event of every connection: contract version, run status, last `seq` |
+| `heartbeat` | no | | Sent every 15 s of silence |
+| `token` | yes | | Text chunk of the answer |
+| `tool_start` / `tool_end` | yes | | Tool call proposed / finished (`ok` or `error`) |
+| `gate` | yes | yes | Graph paused for approval → `POST /threads/{id}/resume` |
+| `done` | yes | yes | Run completed |
+| `error` | yes | yes | Run failed (exception class name only) |
+| `cancelled` | yes | yes | Stopped by the user |
+| `interrupted` | yes | yes | Cut off by a server restart → `POST /threads/{id}/finish` |
+
+`Last-Event-ID: n` replays events with `seq > n`. A missing or invalid header replays from the start. An event whose log write failed is still sent live with `unpersisted: true`.
+
+## API
+
+All endpoints except `/health` require `Authorization: Bearer <Supabase access token>`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` / `POST` | `/threads` | List or create the caller's threads |
+| `PATCH` / `DELETE` | `/threads/{id}` | Rename or delete a thread |
+| `POST` | `/chat` | Start a run with a new message → `202 {run_id}` |
+| `POST` | `/threads/{id}/resume` | Approve or reject pending tool calls → `202 {run_id}` |
+| `POST` | `/threads/{id}/finish` | Finish a run interrupted by a restart → `202 {run_id}` |
+| `GET` | `/runs/{run_id}/stream` | SSE stream of a run; supports `Last-Event-ID` |
+| `POST` | `/runs/{run_id}/cancel` | Cancel an active run |
+| `GET` | `/threads/{id}/state` | Pending approval or interrupted run, active `run_id`, last run |
+| `GET` | `/threads/{id}/history` | Message history with tool calls |
+| `GET` | `/config/options` | Model profiles, personas and contract version |
+| `GET` | `/health` | Liveness check |
+
+**Conflicts (`409`):**
+- a run is already active on the thread → body includes `active_run_id` (join it);
+- the thread changed since the client loaded it → `stale: true` (requests carry `expected_last_run_id`);
+- the operation does not match the thread state (a new message while approval is pending, a resume with nothing to resume).
+
 ## Tech stack
 
-Python 3.12 · LangGraph · LangChain · FastAPI · sse-starlette · PostgreSQL (Supabase) · psycopg 3 · PyJWT · LangSmith · uv
+Python 3.12 · LangGraph · LangChain · FastAPI · sse-starlette · PostgreSQL (Supabase) · psycopg 3 · Pydantic · PyJWT · LangSmith · uv
 
 ## Project layout
 
@@ -46,68 +111,67 @@ tools.py                                   tools and the sensitive-tool policy
 auth.py                                    JWT verification against Supabase JWKS
 threads_repo.py                            per-user thread registry
 db.py                                      connection pool and Postgres checkpointer
-server/app.py                              FastAPI app and lifespan
-server/chat.py                             SSE streaming, resume, finish, state, history
+server/app.py                              FastAPI app and lifespan (recovery, shutdown)
+server/chat.py                             run endpoints, stream reader, state, history
+server/runs.py                             RunManager: background runs, coalescing, cancel
+server/run_log.py                          event log (only writer of runs/run_events), live fan-out
+server/events.py                           event contract v2.0 (Pydantic)
+server/translate.py                        graph stream chunks → contract events (pure functions)
 server/threads.py                          thread CRUD
 server/scoping.py                          checkpoint key construction
 sql/001_threads_and_rls.sql                thread table and row-level security
+sql/002_runs_and_events.sql                run registry and event log
+sql/003_revoke_api_grants.sql              revoke Data API grants on public tables
+tests/contract/                            contract test and recorded fixture
 run.py, repl.py                            command-line client (no auth, for local use)
 diagnostics.py                             manual configuration and connectivity checks
 ```
 
 ## Getting started
 
-**Prerequisites:** Python 3.12, [uv](https://docs.astral.sh/uv/), a Supabase project (Postgres and Auth), and an API key for at least one model provider.
+**Prerequisites:** Python 3.12, [uv](https://docs.astral.sh/uv/), a Supabase project (Postgres and Auth), and API keys for the model providers used in `llm.py`.
 
 ```bash
 uv sync
 cp .env.example .env          # fill in keys, DATABASE_URL, SUPABASE_URL
-uv run python serve.py        # first start creates the checkpointer tables
 ```
 
-Then, in the Supabase SQL Editor, run `sql/001_threads_and_rls.sql` (idempotent). Create users under **Authentication → Users → Add user** with *Auto Confirm* enabled.
+In the Supabase SQL Editor, run `sql/001`, `sql/002` and `sql/003` in order (all idempotent). Create users under **Authentication → Users → Add user** with *Auto Confirm* enabled.
 
 ```bash
+uv run python serve.py        # first start creates the checkpointer tables
 uv run python diagnostics.py  # verify configuration, models, database, auth
+uv run pytest                 # contract tests
 uv run python run.py          # optional: command-line client
 uv run langgraph dev          # optional: LangGraph Studio
 ```
 
-## API
-
-All endpoints except `/health` require `Authorization: Bearer <Supabase access token>`.
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` / `POST` | `/threads` | List or create the caller's threads |
-| `PATCH` / `DELETE` | `/threads/{id}` | Rename or delete a thread |
-| `POST` | `/chat/stream` | Send a message, receive an SSE stream |
-| `POST` | `/threads/{id}/resume` | Approve or reject a pending tool call |
-| `POST` | `/threads/{id}/finish` | Complete a run interrupted by a restart |
-| `GET` | `/threads/{id}/state` | Whether the thread is idle, awaiting approval, or interrupted |
-| `GET` | `/threads/{id}/history` | Message history with tool calls |
-| `GET` | `/config/options` | Available model profiles and personas |
-| `GET` | `/health` | Liveness check |
-
-SSE events: `token`, `tool_start`, `tool_end`, `gate`, `done`, `error`, `heartbeat`.
-
-Operations that do not match the thread's state return `409`: a new message while approval is pending, a resume with nothing to resume.
-
 ## Security notes
 
 - The checkpoint key is `user_id:thread_id` and is built in one place on the server. The client only ever sees `thread_id`.
-- Row-level security is enabled **with no policies** on all public tables, and the Supabase Data API is disabled. The backend connects as the table owner; the `anon` and `authenticated` roles see nothing. The advisor warning `rls_enabled_no_policy` is intentional.
+- Row-level security is enabled **with no policies** on all public tables, and Data API grants are revoked. The backend connects as the table owner; the `anon` and `authenticated` roles see nothing. The advisor warning `rls_enabled_no_policy` is intentional.
 - Accepted JWT algorithms are an explicit list, never read from the token header. An invalid token returns `401`; an unreachable key set returns `503`, so the client does not sign the user out during an outage.
+- `error` events carry only the exception class name, never its message.
+
+## Measurements
+
+<!-- TODO (T-12): fill in after measuring a typical answer. -->
+| Typical answer | `run_events` rows |
+|---|---|
+| without token coalescing | _TBD_ |
+| with coalescing (50 ms / 400 chars) | _TBD_ |
 
 ## Known limitations
 
+- **Single process.** Live fan-out and the active-run registry are in memory. With several workers, a reader on another process gets events only from the log on reconnect, and the stale-run takeover assumes no other process owns the run.
+- The event log has no retention yet; `run_events` grows until cleaned up manually.
+- Deleting a thread does not cancel its active run, and leaves its checkpoints in the database, unreachable.
 - Local JWT verification cannot see sessions revoked in the Supabase dashboard; a token stays valid until it expires (about one hour).
-- Deleting a thread removes it from the registry but leaves its checkpoints in the database, unreachable.
 - Some models routed through OpenRouter occasionally return tool-call tokens as plain text.
 
 ## Development
 
-The project is built in stages, each adding one capability. Every completed stage is tagged (`stage-11`, …), so any stage can be checked out on its own.
+The project is built in stages, each adding one capability. Every completed stage is tagged (`stage-11`, `stage-12`, …), so any stage can be checked out on its own.
 
 ## License
 

@@ -9,16 +9,21 @@ wheels/
 # Virtual environments
 .venv
 
-# Sekrety
+# Tool caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
 .env
 .env.*
 !.env.example
 
-# Workdit i documentation
+# Tool workspace and local notes
 workspace/
 _dev-docs/
 
-# Logi, Tracebacki, itp.
+# Logs and local LangGraph dev server state
 *.log
 logs.txt
 .langgraph_api/

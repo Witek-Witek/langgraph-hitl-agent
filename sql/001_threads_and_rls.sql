@@ -1,10 +1,10 @@
 -- 001_threads_and_rls.sql
--- Rejestr wątków + odmowa domyślna (RLS bez polityk) na całym schemacie public.
--- Idempotentne: bezpieczne do ponownego uruchomienia.
+-- Thread registry + default deny (RLS with no policies) on the whole public schema.
+-- Idempotent: safe to re-run.
 --
--- UWAGA: brak polityk jest ZAMIERZONY. Backend łączy się jako właściciel tabel
--- (RLS go nie dotyczy); role anon/authenticated nie widzą nic.
--- NIE dodawać polityk, NIE używać FORCE ROW LEVEL SECURITY.
+-- NOTE: having no policies is INTENTIONAL. The backend connects as the table owner
+-- (RLS does not apply to it); the anon/authenticated roles see nothing.
+-- Do NOT add policies, do NOT use FORCE ROW LEVEL SECURITY.
 
 create table if not exists threads (
   user_id    uuid        not null,

@@ -1,4 +1,4 @@
-﻿from datetime import datetime
+from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 from typing import Literal
 from uuid import UUID
@@ -7,7 +7,7 @@ from llm import MODEL_PROFILES
 from prompts import PERSONAS
 
 class _WithContext(BaseModel):
-    """Wspólne pola kontekstu uruchomienia. Puste = domyślne z konfiguracji serwera."""
+    """Shared run-context fields. Empty = server default."""
     profile: str = Field(default="", max_length=32)
     persona: str = Field(default="", max_length=32)
     expected_last_run_id: str | None = None
@@ -16,28 +16,28 @@ class _WithContext(BaseModel):
     @classmethod
     def _check_profile(cls, v: str) -> str:
         if v and v not in MODEL_PROFILES:
-            raise ValueError(f"Nieznany profil: {v!r}")
+            raise ValueError(f"Unknown profile: {v!r}")
         return v
 
     @field_validator("persona")
     @classmethod
     def _check_persona(cls, v: str) -> str:
         if v and v not in PERSONAS:
-            raise ValueError(f"Nieznana persona: {v!r}")
+            raise ValueError(f"Unknown persona: {v!r}")
         return v
 
-class ChatRequest(_WithContext):                    # bez zmian
+class ChatRequest(_WithContext):
     thread_id: str = Field(..., min_length=1)
     message: str = Field(..., min_length=1, max_length=10_000)
 
 
-class ResumeRequest(_WithContext):                  # NOWY
-    action: Literal["approve", "reject"] = Field(..., description="Decyzja człowieka")
+class ResumeRequest(_WithContext):
+    action: Literal["approve", "reject"] = Field(..., description="Human decision")
     note: str | None = Field(default=None, max_length=1_000)
 
 
 class FinishRequest(_WithContext):
-    """Bez dodatkowych pól — ciało istnieje wyłącznie dla kontekstu i jego walidacji."""
+    """No extra fields: the body only carries and validates the run context."""
 
 
 class ThreadCreate(BaseModel):

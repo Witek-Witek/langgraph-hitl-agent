@@ -6,47 +6,47 @@ from pathlib import Path
 
 from langchain_core.tools import tool
 
-SENSITIVE = {"save_note"}          # polityka: które narzędzia wymagają zgody
+SENSITIVE = {"save_note"}          # policy: tools that require human approval
 
 
 @cache
 def workspace_dir() -> Path:
-    """Granica uprawnień narzędzi + walidacja fail-fast (E-10)."""
+    """Boundary of what tools may touch, validated fail-fast."""
     raw = os.environ.get("WORKSPACE_DIR")
     if not raw:
-        raise RuntimeError("Brak WORKSPACE_DIR — ustaw katalog roboczy narzędzi w .env.")
+        raise RuntimeError("WORKSPACE_DIR is not set — set the tool workspace directory in .env.")
     path = Path(raw)
     path.mkdir(parents=True, exist_ok=True)
     try:
         probe = path / ".write_probe"
-        probe.write_text("ok", encoding="utf-8")      # realny test praw zapisu
+        probe.write_text("ok", encoding="utf-8")      # real write-permission test
         probe.unlink()
         return path
     except PermissionError as e:
         raise RuntimeError(
-            f"Brak uprawnień do zapisu w katalogu: {path}. "
-            f"Błąd systemowy: {e} Zmień uprawnienia folderu."
+            f"No write permission for directory: {path}. "
+            f"System error: {e}. Change the folder permissions."
         )
-    
+
 
 @tool
 def get_time() -> str:
-    """Zwraca aktualny czas UTC w formacie ISO 8601."""
+    """Return the current UTC time in ISO 8601 format."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 @tool
 def save_note(text: str) -> str:
-    """Zapisuje notatkę tekstową do pliku w katalogu roboczym. Zwraca nazwę pliku."""
+    """Save a text note to a file in the workspace directory. Return the file name."""
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     target = workspace_dir() / f"note_{digest}.txt"
-    target.write_text(text, encoding="utf-8")     # retry-safe: ta sama treść → ten sam plik
-    return f"Zapisano: {target.name}"
+    target.write_text(text, encoding="utf-8")     # retry-safe: same text → same file
+    return f"Saved: {target.name}"
 
 
 TOOLS = [get_time, save_note]
 
 
 def has_sensitive(tool_calls) -> bool:
-    """Czy paczka wywołań zawiera choć jedno narzędzie wrażliwe."""
+    """Whether the batch contains at least one sensitive tool."""
     return any(call["name"] in SENSITIVE for call in tool_calls)

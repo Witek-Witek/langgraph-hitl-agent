@@ -1,7 +1,7 @@
 """Translate LangGraph stream chunks into contract events.
 
 Pure functions: no HTTP, no I/O. Used by the background run (server/runs.py)
-and, until it is replaced, by the legacy SSE endpoint.
+and by the /state and /history endpoints.
 """
 from langchain_core.messages import AIMessage, ToolMessage
 

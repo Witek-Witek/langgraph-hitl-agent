@@ -15,8 +15,8 @@ from context import RunContext
 
 
 async def main() -> None:
-    # CLI = lokalne narzędzie operatora: surowy thread_id, bez scoped_thread_id
-    # i bez sprawdzenia własności. Wątki z CLI nie trafiają do rejestru ani do UI.
+    # CLI = local operator tool: raw thread_id, no scoped_thread_id and no ownership
+    # check. CLI threads never enter the thread registry or the UI.
     thread_id = sys.argv[1] if len(sys.argv) > 1 else "cli"
     config = {"configurable": {"thread_id": thread_id}}
 
@@ -25,10 +25,10 @@ async def main() -> None:
             graph = build_graph(checkpointer=cp)
             await repl(graph, config, RunContext())
     except (RuntimeError, ValueError) as e:
-        print(f"Błąd konfiguracji lub grafu: {type(e).__name__}: {e}")
+        print(f"Configuration or graph error: {type(e).__name__}: {e}")
         sys.exit(1)
     except Exception as e:
-        print(f"Błąd połączenia z bazą: {type(e).__name__}. Sprawdź DATABASE_URL w .env.")
+        print(f"Database connection error: {type(e).__name__}. Check DATABASE_URL in .env.")
         sys.exit(1)
 
 
@@ -36,4 +36,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(main(), loop_factory=selector_loop_factory())
     except KeyboardInterrupt:
-        print("\nPrzerwano.")
+        print("\nInterrupted.")

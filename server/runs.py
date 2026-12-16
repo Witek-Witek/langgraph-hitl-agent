@@ -26,7 +26,6 @@ STATUS_BY_TERMINAL = {
 COALESCE_MS = 50
 COALESCE_CHARS = 400
 
-
 @dataclass(eq=False)
 class RunHandle:
     run_id: str
@@ -40,6 +39,7 @@ class RunHandle:
     buf_since: float = 0.0
     db_ms: float = 0.0                         # time spent in log writes (for T-12)
     history_cutoff: int = 0                    # messages before this index predate the run
+    closing: bool = False                      # graph finished or failed: no more cancellation
 
 
 class RunManager:
@@ -49,6 +49,7 @@ class RunManager:
         self._bus = broadcaster
         self._by_key: dict[str, RunHandle] = {}    # also keeps task references alive (GC)
         self._by_id: dict[str, RunHandle] = {}
+        self._starting: dict[str, str] = {}        # key -> run_id, claimed while the DB insert is in flight
 
     # --- lifecycle ---------------------------------------------------------------
 
@@ -56,20 +57,29 @@ class RunManager:
         key = config["configurable"]["thread_id"]
         if (h := self._by_key.get(key)) is not None:            # fast path
             raise RunConflict(h.run_id)
+        if (pending := self._starting.get(key)) is not None:    # another request is mid-insert
+            raise RunConflict(pending)
 
         run_id = str(uuid.uuid4())
+        self._starting[key] = run_id                            # claim before the first await
         try:
-            await self._log.create_run(run_id, user_id, thread_id, kind)
-        except RunConflict as c:
-            if c.active_run_id is None or self.is_active(c.active_run_id):
-                raise
-            log.warning("stale running run %s taken over", c.active_run_id)
-            await self._log.interrupt_stale(c.active_run_id)
-            await self._log.create_run(run_id, user_id, thread_id, kind)
+            try:
+                await self._log.create_run(run_id, user_id, thread_id, kind)
+            except RunConflict as c:
+                if c.active_run_id is None or self.is_active(c.active_run_id):
+                    raise
+                # Single process: a running row no task owns is an orphan.
+                log.warning("stale running run %s taken over", c.active_run_id)
+                await self._log.interrupt_stale(c.active_run_id)
+                await self._log.create_run(run_id, user_id, thread_id, kind)
 
-        handle = RunHandle(run_id=run_id, user_id=user_id, thread_id=thread_id, key=key, history_cutoff=history_cutoff)
-        self._by_key[key] = handle
-        self._by_id[run_id] = handle
+            handle = RunHandle(run_id=run_id, user_id=user_id, thread_id=thread_id, key=key,
+                               history_cutoff=history_cutoff)
+            self._by_key[key] = handle
+            self._by_id[run_id] = handle
+        finally:
+            self._starting.pop(key, None)
+
         config = {**config, "metadata": {**config.get("metadata", {}), "run_id": run_id}}
         handle.task = asyncio.create_task(self._execute(handle, graph_input, config, ctx))
         return run_id
@@ -84,7 +94,7 @@ class RunManager:
 
     def active_info(self, key: str) -> dict | None:
         h = self._by_key.get(key)
-        return {"run_id": h.run_id, "history_cutoff": h.history_cutoff} if h else None   
+        return {"run_id": h.run_id, "history_cutoff": h.history_cutoff} if h else None
 
     def current_seq(self, run_id: str) -> int | None:
         h = self._by_id.get(run_id)
@@ -93,7 +103,7 @@ class RunManager:
     def cancel(self, run_id: str, user_id: str) -> bool:
         """True if an active run owned by user_id was cancelled."""
         h = self._by_id.get(run_id)
-        if h is None or h.user_id != user_id:
+        if h is None or h.user_id != user_id or h.closing or h.task.done():
             return False
         h.stop_reason = "cancelled"
         h.task.cancel()
@@ -102,20 +112,22 @@ class RunManager:
     async def shutdown(self) -> None:
         handles = list(self._by_id.values())
         for h in handles:
-            h.stop_reason = "interrupted"
-            h.task.cancel()
+            if not h.closing:                               # closing runs finish on their own
+                h.stop_reason = "interrupted"
+                h.task.cancel()
         await asyncio.gather(*(h.task for h in handles), return_exceptions=True)
 
     # --- execution ---------------------------------------------------------------
 
     async def _execute(self, h: RunHandle, graph_input, config, ctx) -> None:
-        terminal: _Event = Error(error="Unknown")          # fallback, always overwritten
+        terminal: _Event = Error(error="Unknown")          # fallback for non-Exception BaseException
         try:
             async for mode, payload in self._graph.astream(
                 graph_input, config, context=ctx, stream_mode=["messages", "updates"]
             ):
                 for event in translate(mode, payload):
                     await self._emit(h, event)
+            h.closing = True                                # graph is done: a late cancel must not relabel it
             terminal = terminal_event(await self._graph.aget_state(config))
         except asyncio.CancelledError:
             terminal = Cancelled() if h.stop_reason == "cancelled" else Interrupted()
@@ -128,6 +140,7 @@ class RunManager:
 
     async def _close_run(self, h: RunHandle, terminal: _Event) -> None:
         """Flush text, write the terminal event, finalize the run, release readers."""
+        h.closing = True                                    # error/cancel paths arrive here without it
         status = "error"
         try:
             status = STATUS_BY_TERMINAL.get(terminal.type, "error")

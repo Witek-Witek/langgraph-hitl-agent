@@ -3,8 +3,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class RunContext:
-    """Parametry wyboru per uruchomienie. Wyłącznie KLUCZE katalogów —
-    rozwiązanie klucza na specyfikację dzieje się po stronie serwera."""
+    """Per-run choices. Catalog KEYS only —
+    resolving a key to a model spec or prompt happens on the server."""
 
-    profile: str = ""        # "" = domyślny z LLM_DEFAULT_PROFILE
-    persona: str = ""        # "" = domyślna z LLM_DEFAULT_PERSONA
+    profile: str = ""        # "" = default from LLM_DEFAULT_PROFILE
+    persona: str = ""        # "" = default from LLM_DEFAULT_PERSONA

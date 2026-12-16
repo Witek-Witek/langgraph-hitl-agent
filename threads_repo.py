@@ -9,7 +9,7 @@ def _as_uuid(value: str) -> uuid.UUID | None:
 
 
 class ThreadsRepo:
-    """Rejestr wątków. Każda metoda filtruje po user_id — nie ma metody 'po samym thread_id'."""
+    """Thread registry. Every method filters by user_id — there is no lookup by thread_id alone."""
 
     def __init__(self, pool):
         self._pool = pool

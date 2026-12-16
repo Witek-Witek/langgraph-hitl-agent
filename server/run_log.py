@@ -42,7 +42,7 @@ class RunLog:
                 )
         except UniqueViolation:
             active = await self.active_run(user_id, thread_id)
-            raise RunConflict(active["run_id"] if active else None) from None
+            raise RunConflict(str(active["run_id"]) if active else None) from None
 
     async def append(self, run_id: str, seq: int, event: _Event) -> None:
         async with self._pool.connection() as conn:
@@ -102,23 +102,26 @@ class RunLog:
             if len(rows) < REPLAY_BATCH:
                 return
 
-    async def interrupt_stale(self, run_id: str) -> None:
-        """Close a run that no task owns: append `interrupted` after the last logged event."""
-        async with self._pool.connection() as conn:
+    async def interrupt_stale(self, run_id: str) -> bool:
+        """Close a run that no task owns. No-op (False) if it is no longer `running`."""
+        async with self._pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
-                "select coalesce(max(seq), 0) as last from run_events where run_id = %s", (run_id,)
+                "select coalesce(max(seq), 0) + 1 as next from run_events where run_id = %s", (run_id,)
             )
-            last = (await cur.fetchone())["last"] + 1
+            nxt = (await cur.fetchone())["next"]
+            cur = await conn.execute(
+                "update runs set status = 'interrupted', last_seq = %s, finished_at = now() "
+                "where run_id = %s and status = 'running' returning run_id",
+                (nxt, run_id),
+            )
+            if await cur.fetchone() is None:
+                return False                                # already finalized: leave the log alone
             await conn.execute(
                 "insert into run_events (run_id, seq, event_type, payload) values (%s, %s, %s, %s) "
                 "on conflict do nothing",
-                (run_id, last, "interrupted", Jsonb({})),
+                (run_id, nxt, "interrupted", Jsonb({})),
             )
-            await conn.execute(
-                "update runs set status = 'interrupted', last_seq = %s, finished_at = now() "
-                "where run_id = %s and status = 'running'",
-                (last, run_id),
-            )
+            return True
 
     async def recover_interrupted(self) -> list[str]:
         """At startup no task owns any run: close every run still marked running."""

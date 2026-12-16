@@ -1,8 +1,8 @@
-"""Diagnostyka aplikacji — uruchamiana RĘCZNIE: uv run python diagnostics.py
+"""Application diagnostics — run MANUALLY: uv run python diagnostics.py
 
-Uzupełnia banner startowy (llm.config_banner): banner mówi CO skonfigurowano,
-diagnostyka sprawdza, CZY to działa. Wykonuje realne, płatne wywołania —
-nie wpinać pod endpoint ani w ścieżkę startową.
+Complements the startup banner (llm.config_banner): the banner says WHAT is configured,
+diagnostics check WHETHER it works. Makes real, paid model calls —
+never wire it into an endpoint or the startup path.
 """
 
 import os
@@ -17,7 +17,7 @@ Result = tuple[Level, list[str]]
 _ORDER = {"OK": 0, "WARN": 1, "FAIL": 2}
 _MARK = {"OK": "OK  ", "WARN": "WARN", "FAIL": "FAIL"}
 
-# Prefiks specyfikacji → zmienna z kluczem (rozszerzać przy nowych backendach)
+# Spec prefix → API key variable (extend when adding a provider)
 PROVIDER_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
@@ -28,18 +28,18 @@ PROVIDER_KEY_ENV = {
 
 
 def _llm_for(key: str):
-    """Klucz z describe_config() → instancja modelu. 'rola:main' | 'profil:fast'."""
+    """Key from describe_config() → model instance. 'role:main' | 'profile:fast'."""
     from llm import get_profile_llm, get_role_llm
 
     kind, _, name = key.partition(":")
-    if kind == "profil":
+    if kind == "profile":
         return get_profile_llm(name)
-    if kind == "rola":
+    if kind == "role":
         return get_role_llm(name)
-    raise ValueError(f"Nieznany typ wpisu konfiguracji: {key!r}")
+    raise ValueError(f"Unknown config entry type: {key!r}")
 
-# Role, które MUSZĄ wspierać tool-calling -> sprawdzenie structured_output i tool_choice
-ROLES_REQUIRING_TOOLS = {"profil:fast", "profil:balanced", "profil:deep", "rola:main", "rola:distiller", "rola:classifier"}
+# Entries that MUST support tool calling -> also probe tool_choice and structured output
+ROLES_REQUIRING_TOOLS = {"profile:fast", "profile:balanced", "profile:deep", "role:main", "role:distiller", "role:classifier"}
 
 
 def _query(sql: str, params=()):
@@ -66,17 +66,17 @@ def check_env() -> Result:
 
     for var in ("DATABASE_URL", "WORKSPACE_DIR", "SUPABASE_URL", *ROLE_ENV.values()):
         if not os.environ.get(var):
-            lines.append(f"brak {var}")
+            lines.append(f"missing {var}")
             level = "FAIL"
 
     sb = os.environ.get("SUPABASE_URL", "")
     if sb and not sb.startswith("https://"):
-        lines.append("SUPABASE_URL nie zaczyna się od https://")
+        lines.append("SUPABASE_URL does not start with https://")
         level = "FAIL"
 
     uri = os.environ.get("DATABASE_URL", "")
     if uri and not uri.startswith("postgresql://"):
-        lines.append("DATABASE_URL nie zaczyna się od postgresql://")
+        lines.append("DATABASE_URL does not start with postgresql://")
         level = "FAIL"
 
     if level != "FAIL":
@@ -84,28 +84,28 @@ def check_env() -> Result:
             provider = spec.split(":", 1)[0]
             key_var = PROVIDER_KEY_ENV.get(provider)
             if key_var is None:
-                lines.append(f"{role}: nieznany prefiks '{provider}' — brak mapowania klucza")
+                lines.append(f"{role}: unknown prefix '{provider}' — no API key mapping")
                 level = _worst(level, "WARN")
             elif not os.environ.get(key_var):
-                lines.append(f"{role}: spec '{provider}:' wymaga {key_var} (brak)")
+                lines.append(f"{role}: spec '{provider}:' requires {key_var} (missing)")
                 level = "FAIL"
 
     if not lines:
-        lines.append("wszystkie wymagane zmienne obecne")
+        lines.append("all required variables present")
     return level, lines
 
 
 def check_database() -> Result:
     if not os.environ.get("DATABASE_URL"):
-        return "FAIL", ["brak DATABASE_URL"]
+        return "FAIL", ["missing DATABASE_URL"]
     t0 = time.perf_counter()
     try:
         (reg,) = _query("select to_regclass('public.checkpoints')")[0]
     except Exception as e:
-        return "FAIL", [f"{type(e).__name__} — sprawdź DATABASE_URL"]
+        return "FAIL", [f"{type(e).__name__} — check DATABASE_URL"]
     dt = time.perf_counter() - t0
-    tables = "są" if reg else "brak (utworzy setup() przy starcie)"
-    return "OK", [f"połączenie OK ({dt:.2f}s), tabele checkpointera: {tables}"]
+    tables = "present" if reg else "missing (setup() creates them on startup)"
+    return "OK", [f"connection OK ({dt:.2f}s), checkpointer tables: {tables}"]
 
 
 def check_auth_jwks() -> Result:
@@ -114,27 +114,27 @@ def check_auth_jwks() -> Result:
 
     base = os.environ.get("SUPABASE_URL", "").rstrip("/")
     if not base:
-        return "FAIL", ["brak SUPABASE_URL"]
+        return "FAIL", ["missing SUPABASE_URL"]
     allowed = {"ES256", "RS256"}
     try:
         jwk_set = PyJWKClient(f"{base}/auth/v1/.well-known/jwks.json", timeout=5).get_jwk_set()
     except (PyJWKClientError, PyJWKSetError) as e:
-        return "FAIL", [f"JWKS nieosiągalny lub pusty: {type(e).__name__}"]
+        return "FAIL", [f"JWKS unreachable or empty: {type(e).__name__}"]
 
     algs = sorted({k.algorithm_name for k in jwk_set.keys})
     if not allowed & set(algs):
-        return "FAIL", [f"brak klucza z dozwolonej listy {sorted(allowed)}; jest: {algs} (E-5)"]
-    return "OK", [f"{len(jwk_set.keys)} klucz(e), algorytmy: {algs}"]
+        return "FAIL", [f"no key with an allowed algorithm {sorted(allowed)}; found: {algs}"]
+    return "OK", [f"{len(jwk_set.keys)} key(s), algorithms: {algs}"]
 
 
 def check_db_threads_table() -> Result:
     try:
         (reg,) = _query("select to_regclass('public.threads')")[0]
     except Exception as e:
-        return "FAIL", [f"{type(e).__name__} — sprawdź DATABASE_URL"]
+        return "FAIL", [f"{type(e).__name__} — check DATABASE_URL"]
     if reg is None:
-        return "FAIL", ["tabela threads nie istnieje — uruchom sql/001_threads_and_rls.sql"]
-    return "OK", ["tabela threads istnieje"]
+        return "FAIL", ["table threads does not exist — run sql/001_threads_and_rls.sql"]
+    return "OK", ["table threads exists"]
 
 
 def check_db_rls_public() -> Result:
@@ -145,90 +145,90 @@ def check_db_rls_public() -> Result:
             "and not c.relrowsecurity order by c.relname"
         )
     except Exception as e:
-        return "FAIL", [f"{type(e).__name__} — sprawdź DATABASE_URL"]
+        return "FAIL", [f"{type(e).__name__} — check DATABASE_URL"]
     if rows:
-        return "FAIL", [f"tabele w public BEZ RLS: {', '.join(r[0] for r in rows)}"]
-    return "OK", ["wszystkie tabele w public mają RLS"]
+        return "FAIL", [f"tables in public WITHOUT RLS: {', '.join(r[0] for r in rows)}"]
+    return "OK", ["all tables in public have RLS"]
 
 
 def check_workspace() -> Result:
     try:
         from tools import workspace_dir
-        return "OK", [f"{workspace_dir()} — zapis potwierdzony"]
+        return "OK", [f"{workspace_dir()} — write confirmed"]
     except Exception as e:
         return "FAIL", [f"{type(e).__name__}: {e}"]
 
 
 def probe_tool_support(role: str) -> tuple[Level, str, float]:
-    """(poziom, komunikat, latencja). Rozróżnia błąd wywołania od braku zdolności."""
+    """(level, message, latency). Tells a failed call apart from a missing capability."""
     from langchain_core.tools import tool
 
     @tool
     def _ping(x: str) -> str:
-        """Zwraca podany tekst. Użyj tego narzędzia zawsze."""
+        """Return the given text. Always use this tool."""
         return x
 
     t0 = time.perf_counter()
     try:
-        msg = _llm_for(role).bind_tools([_ping]).invoke("Użyj narzędzia _ping z x='ok'.")
+        msg = _llm_for(role).bind_tools([_ping]).invoke("Use the _ping tool with x='ok'.")
     except Exception as e:
-        return "FAIL", f"BŁĄD: {type(e).__name__} (model nieosiągalny lub zła nazwa)", time.perf_counter() - t0
+        return "FAIL", f"ERROR: {type(e).__name__} (model unreachable or wrong name)", time.perf_counter() - t0
 
     dt = time.perf_counter() - t0
     if getattr(msg, "tool_calls", None):
-        return "OK", "tool_calls: TAK", dt
+        return "OK", "tool_calls: YES", dt
     if role in ROLES_REQUIRING_TOOLS:
-        return "FAIL", "tool_calls: NIE — rola wymaga narzędzi!", dt
-    return "OK", "tool_calls: NIE (rola ich nie wymaga)", dt
+        return "FAIL", "tool_calls: NO — this entry requires tools!", dt
+    return "OK", "tool_calls: NO (not required for this entry)", dt
 
 
 def probe_tool_choice(role: str) -> tuple[Level, str, float]:
-    """Czy backend respektuje wymuszenie wywołania narzędzia."""
+    """Whether the backend honours a forced tool call."""
     from langchain_core.tools import tool
 
     @tool
     def _ping(x: str) -> str:
-        """Zwraca podany tekst."""
+        """Return the given text."""
         return x
 
     t0 = time.perf_counter()
     try:
-        # Pytanie CELOWO niezwiązane z narzędziem — bez wymuszenia model odpowie tekstem
+        # Question DELIBERATELY unrelated to the tool — without forcing, the model answers in text
         msg = _llm_for(role).bind_tools([_ping], tool_choice="any").invoke(
-            "Jaka jest stolica Francji?"
+            "What is the capital of France?"
         )
     except (OutputParserException, LangChainException) as e:
-        # Przechwyci specyficzne błędy LangChain (np. nieobsługiwany parametr tool_choice przez dany model)
-        return "WARN", f"tool_choice: błąd integracji frameworka ({type(e).__name__}: {e})", time.perf_counter() - t0
+        # LangChain-specific errors (e.g. the model does not support tool_choice)
+        return "WARN", f"tool_choice: framework integration error ({type(e).__name__}: {e})", time.perf_counter() - t0
     except Exception as e:
-        # Przechwyci błędy sieciowe, brak klucza API, timeouty itp.
-        return "WARN", f"Błąd infrastruktury/API ({type(e).__name__}: {e})", time.perf_counter() - t0
+        # Network errors, missing API key, timeouts, etc.
+        return "WARN", f"infrastructure/API error ({type(e).__name__}: {e})", time.perf_counter() - t0
 
     dt = time.perf_counter() - t0
     if getattr(msg, "tool_calls", None):
-        return "OK", f"tool_choice: respektowane", dt
-    return "WARN", "tool_choice: IGNOROWANE (model odpowiedział tekstem mimo wymuszenia)", dt
+        return "OK", "tool_choice: honoured", dt
+    return "WARN", "tool_choice: IGNORED (model answered in text despite forcing)", dt
 
 
 def probe_structured_output(role: str) -> tuple[Level, str, float]:
-    """Czy backend zwraca odpowiedź w wymuszonym kształcie."""
+    """Whether the backend returns a response in the enforced shape."""
     from pydantic import BaseModel, Field
 
     class _Answer(BaseModel):
-        """Stolica i kraj."""
-        city: str = Field(description="Nazwa miasta")
-        country: str = Field(description="Nazwa kraju")
+        """Capital and country."""
+        city: str = Field(description="City name")
+        country: str = Field(description="Country name")
 
     t0 = time.perf_counter()
     try:
-        result = _llm_for(role).with_structured_output(_Answer).invoke("Podaj stolicę Niemiec.")
+        result = _llm_for(role).with_structured_output(_Answer).invoke("What is the capital of Germany?")
     except Exception as e:
-        return "WARN", f"structured_output: nieobsługiwane ({type(e).__name__})", time.perf_counter() - t0
+        return "WARN", f"structured_output: unsupported ({type(e).__name__})", time.perf_counter() - t0
 
     dt = time.perf_counter() - t0
     if isinstance(result, _Answer) and result.city:
         return "OK", f"structured_output: OK ({result.city} / {result.country})", dt
-    return "WARN", f"structured_output: nieoczekiwany kształt ({type(result).__name__})", dt
+    return "WARN", f"structured_output: unexpected shape ({type(result).__name__})", dt
 
 
 def check_models() -> Result:
@@ -250,23 +250,23 @@ def check_models() -> Result:
             lvl3, msg3, dt3 = probe_structured_output(role)
             lines.append(f"{'':<12} {'':<45} {msg3}  ({dt3:.2f}s)")
             level = _worst(level, lvl3)
-        
+
     return level, lines
 
 
 def check_langsmith() -> Result:
     if os.environ.get("LANGSMITH_TRACING", "").lower() != "true":
-        return "WARN", ["tracing wyłączony (LANGSMITH_TRACING != true)"]
+        return "WARN", ["tracing disabled (LANGSMITH_TRACING != true)"]
     if not os.environ.get("LANGSMITH_API_KEY"):
-        return "WARN", ["TRACING=true, ale brak LANGSMITH_API_KEY"]
+        return "WARN", ["TRACING=true but LANGSMITH_API_KEY is missing"]
     try:
         from langsmith import Client
         t0 = time.perf_counter()
         list(Client().list_projects(limit=1))
-        return "OK", [f"projekt: {os.environ.get('LANGSMITH_PROJECT', '?')} "
+        return "OK", [f"project: {os.environ.get('LANGSMITH_PROJECT', '?')} "
                       f"({time.perf_counter() - t0:.2f}s)"]
     except Exception as e:
-        return "WARN", [f"{type(e).__name__} — sprawdź klucz i LANGSMITH_ENDPOINT (region EU!)"]
+        return "WARN", [f"{type(e).__name__} — check the key and LANGSMITH_ENDPOINT (EU region?)"]
 
 
 def check_db_run_log() -> Result:
@@ -304,22 +304,22 @@ def check_db_api_grants() -> Result:
 # ---------------------------------------------------------------- runner
 
 CHECKS: list[tuple[str, Callable[[], Result], Level]] = [
-    ("Konfiguracja env",          check_env,              "FAIL"),
-    ("Połączenie z bazą",         check_database,         "FAIL"),
-    ("Tabela rejestru wątków",    check_db_threads_table, "FAIL"),
-    ("RLS na schemacie public",   check_db_rls_public,    "FAIL"),
+    ("Environment",               check_env,              "FAIL"),
+    ("Database connection",       check_database,         "FAIL"),
+    ("Thread registry table",     check_db_threads_table, "FAIL"),
+    ("RLS on schema public",      check_db_rls_public,    "FAIL"),
     ("Run log tables",            check_db_run_log,       "FAIL"),
     ("API role grants",           check_db_api_grants,    "WARN"),
-    ("Klucze weryfikacji (JWKS)", check_auth_jwks,        "FAIL"),
-    ("Katalog roboczy narzędzi",  check_workspace,        "FAIL"),
-    ("Zdolności modeli",          check_models,           "FAIL"),
+    ("Verification keys (JWKS)",  check_auth_jwks,        "FAIL"),
+    ("Tool workspace",            check_workspace,        "FAIL"),
+    ("Model capabilities",        check_models,           "FAIL"),
     ("Tracing",                   check_langsmith,        "WARN"),
 ]
 
 
 def run_all() -> int:
     from llm import config_banner
-    print("=== DIAGNOSTYKA ===\n")
+    print("=== DIAGNOSTICS ===\n")
     print(config_banner(), "\n")
 
     worst: Level = "OK"
@@ -327,7 +327,7 @@ def run_all() -> int:
         try:
             level, lines = func()
         except Exception as e:
-            level, lines = "FAIL", [f"check padł: {type(e).__name__}: {e}"]
+            level, lines = "FAIL", [f"check crashed: {type(e).__name__}: {e}"]
         level = _cap(level, ceiling)
         worst = _worst(worst, level)
         print(f"[{_MARK[level]}] {name}")
@@ -335,7 +335,7 @@ def run_all() -> int:
             print(f"       {line}")
         print()
 
-    print(f"=== WYNIK: {worst} ===")
+    print(f"=== RESULT: {worst} ===")
     return 1 if worst == "FAIL" else 0
 
 

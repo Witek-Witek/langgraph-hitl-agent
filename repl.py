@@ -9,7 +9,7 @@ from context import RunContext
 def _extract_gate_payload(snap) -> dict:
     interrupts = getattr(snap, "interrupts", ())
     if interrupts:
-        return interrupts[0].value          # StateSnapshot.interrupts[].value (zweryfikowane w API ref)
+        return interrupts[0].value          # StateSnapshot.interrupts[].value (verified in the API reference)
     return {}
 
 
@@ -26,50 +26,42 @@ def _short_args(args: dict, limit: int = 120) -> str:
     for k, v in args.items():
         text = str(v)
         if len(text) > limit:
-            text = text[:limit] + f"… (+{len(str(v)) - limit} zn.)"
+            text = text[:limit] + f"… (+{len(str(v)) - limit} chars)"
         parts.append(f"{k}={text!r}")
     return ", ".join(parts)
 
 
 async def _drain_gate(graph, config, ctx: RunContext) -> None:
-    """Jeśli graf zawisł na bramce, pytaj o decyzję i wznawiaj aż do końca tury."""
+    """While the graph is paused at the gate, ask for a decision and resume until the turn ends."""
     while True:
         snap = await graph.aget_state(config)
-        if not snap.next:                       # brak zawieszenia → tura zakończona
+        if not snap.next:                       # nothing pending → turn finished
             return
         if not getattr(snap, "interrupts", ()):
-            print(f"\n[przerwane wykonanie] czeka: {list(snap.next)} — uruchom ponownie wątek, by dokończyć.")
+            print(f"\n[interrupted run] pending: {list(snap.next)} — rerun the thread to finish it.")
             return
 
         payload = _extract_gate_payload(snap)
-        print(f"\n[BRAMKA] {payload.get('question', 'Wymagana decyzja')}")
-        print(_format_calls(payload))                      # ZMIANA: paczka zamiast preview
-        # if payload.get("preview"):
-        #     print(f"  preview: {payload['preview']}")
+        print(f"\n[GATE] {payload.get('question', 'Decision required')}")
+        print(_format_calls(payload))
 
-        choice = input("  [a]kceptuj / [o]drzuć: ").strip().lower()
+        choice = input("  [a]pprove / [r]eject: ").strip().lower()
         decision = {"action": "approve"} if choice == "a" else {"action": "reject"}
 
-        # if choice == "a":
-        #     decision = {"action": "approve"}
-        # else:
-        #     note = input("  notatka (Enter = brak): ").strip() or None
-        #     decision = {"action": "reject", "note": note}
         try:
             result = await graph.ainvoke(Command(resume=decision), config, context=ctx)
         except Exception as e:
-            print(f"Błąd wznowienia: {type(e).__name__}: {e}")
+            print(f"Resume error: {type(e).__name__}: {e}")
             return
 
         print(f"[gate={result.get('gate_decision')}] "
-              f"[iter={result.get('tool_iterations')}]")      
-        # print(f"[route={result.get('route')}] [gate={result.get('gate_decision')}]")
+              f"[iter={result.get('tool_iterations')}]")
         print(result["messages"][-1].content)
 
 
 async def repl(graph, config, ctx: RunContext) -> None:
     thread_id = config["configurable"]["thread_id"]
-    print(f"Wątek: {thread_id}. Pisz; exit/quit/pusta linia kończy.")
+    print(f"Thread: {thread_id}. Type a message; exit/quit/empty line ends.")
 
     while True:
         try:
@@ -84,7 +76,7 @@ async def repl(graph, config, ctx: RunContext) -> None:
         try:
             result = await graph.ainvoke({"messages": [HumanMessage(content=text)]}, config, context=ctx)
         except Exception as e:
-            print(f"Błąd tury: {type(e).__name__}: {e}")
+            print(f"Turn error: {type(e).__name__}: {e}")
             continue
 
         print(f"[route={result['route']}]")
@@ -95,6 +87,6 @@ async def repl(graph, config, ctx: RunContext) -> None:
         snap = await graph.aget_state(config)
         msgs = snap.values.get("messages", [])
         turns = sum(1 for m in msgs if m.type == "human")
-        print(f"\nWątek {thread_id}: {len(msgs)} wiadomości, {turns} tur.")
+        print(f"\nThread {thread_id}: {len(msgs)} messages, {turns} turns.")
     except (asyncio.CancelledError, KeyboardInterrupt):
-        print("\nPrzerwano.")
+        print("\nInterrupted.")
