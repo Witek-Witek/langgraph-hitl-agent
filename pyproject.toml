@@ -1,7 +1,7 @@
 [project]
 name = "langgraph-hitl-agent"
 version = "0.1.0"
-description = "LangGraph agent with human-in-the-loop approval, FastAPI SSE streaming and Postgres checkpoints"
+description = "LangGraph agent with human-in-the-loop approval, resumable background runs over SSE and Postgres persistence"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

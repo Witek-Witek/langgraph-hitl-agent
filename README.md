@@ -10,7 +10,7 @@ The companion web client lives in **[langgraph-hitl-agent-ui](https://github.com
 - **Resumable streams.** Every event is written to a Postgres event log *before* it is sent. A client reconnects with `Last-Event-ID` and receives exactly what it missed — no gaps, no duplicates.
 - **Human-in-the-loop approval.** Tool calls marked as sensitive pause the graph with `interrupt()`. The user sees the exact calls and arguments, approves or rejects, and the run resumes with `Command(resume=...)`. Rejected calls are closed with error `ToolMessage`s, so the history stays valid for every provider.
 - **One active run per thread**, enforced in memory and by a partial unique index in the database. A second attempt gets `409` with the active `run_id`, so the client can join it instead of failing.
-- **Cancel and recovery.** A run can be cancelled by its owner. Runs cut off by a server restart are marked `interrupted` on startup and can be finished from the last checkpoint.
+- **Cancel and recovery.** A run can be cancelled by its owner. Runs cut off by a server shutdown or restart are marked `interrupted` and can be finished from the last checkpoint.
 - **Typed event contract.** Events are Pydantic models mirrored by zod schemas in the client. Both sides are tested against the same recorded run.
 - **Authentication and ownership.** Every request carries a Supabase JWT, verified locally against JWKS. Someone else's thread or run answers `404`, not `403`.
 - **Provider-agnostic model layer.** Models are resolved from `provider:model` strings with `init_chat_model` (Anthropic, OpenAI, OpenRouter, any OpenAI-compatible endpoint). The client picks a model profile and a persona per request by catalog key; the server owns specs, keys and prompts.
@@ -19,15 +19,15 @@ The companion web client lives in **[langgraph-hitl-agent-ui](https://github.com
 
 ```mermaid
 flowchart LR
-  start([start]) --> classify
-  classify -->|simple| respond_simple --> done([end])
+  begin_node(["start"]) --> classify
+  classify -->|simple| respond_simple --> end_node(["end"])
   classify -->|complex| assistant
-  assistant -->|answer| done
+  assistant -->|answer| end_node
   assistant -->|safe tools| tools
   assistant -->|sensitive tools| tool_gate
-  assistant -->|iteration limit| deny_cap --> done
+  assistant -->|iteration limit| deny_cap --> end_node
   tool_gate -->|approve| tools
-  tool_gate -->|reject| deny_policy --> done
+  tool_gate -->|reject| deny_policy --> end_node
   tools --> assistant
 ```
 
@@ -39,16 +39,16 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  post["POST /chat"] -->|202 run_id| client
-  post --> rm[RunManager]
-  rm -->|asyncio task| graph[graph.astream]
-  graph --> tr[translate]
+  post["POST /chat"] -->|"202 run_id"| client["client"]
+  post --> rm["RunManager"]
+  rm -->|"asyncio task"| agent["graph.astream"]
+  agent --> tr["translate"]
   tr --> emit["emit: coalesce tokens"]
-  emit -->|1. persist| log[(run_events)]
-  emit -->|2. publish| bus[Broadcaster]
-  client -->|"GET /runs/{id}/stream + Last-Event-ID"| reader[stream reader]
-  reader -->|subscribe first| bus
-  reader -->|then replay seq > id| log
+  emit -->|"persist first"| eventlog[("run_events")]
+  emit -->|"then publish"| bus["Broadcaster"]
+  client -->|"GET /runs/{id}/stream + Last-Event-ID"| reader["stream reader"]
+  reader -->|"subscribe first"| bus
+  reader -->|"then replay seq > id"| eventlog
 ```
 
 - **Persist first, then publish.** A replay is always a superset of what any reader has seen live.
@@ -70,8 +70,8 @@ Each SSE event has a type (`event:`), a JSON body (`data:`) and, for logged even
 | `gate` | yes | yes | Graph paused for approval → `POST /threads/{id}/resume` |
 | `done` | yes | yes | Run completed |
 | `error` | yes | yes | Run failed (exception class name only) |
-| `cancelled` | yes | yes | Stopped by the user |
-| `interrupted` | yes | yes | Cut off by a server restart → `POST /threads/{id}/finish` |
+| `cancelled` | yes | yes | Stopped by the user → `POST /threads/{id}/finish` completes the turn |
+| `interrupted` | yes | yes | Cut off by a server shutdown or restart → `POST /threads/{id}/finish` |
 
 `Last-Event-ID: n` replays events with `seq > n`. A missing or invalid header replays from the start. An event whose log write failed is still sent live with `unpersisted: true`.
 
@@ -85,7 +85,7 @@ All endpoints except `/health` require `Authorization: Bearer <Supabase access t
 | `PATCH` / `DELETE` | `/threads/{id}` | Rename or delete a thread |
 | `POST` | `/chat` | Start a run with a new message → `202 {run_id}` |
 | `POST` | `/threads/{id}/resume` | Approve or reject pending tool calls → `202 {run_id}` |
-| `POST` | `/threads/{id}/finish` | Finish a run interrupted by a restart → `202 {run_id}` |
+| `POST` | `/threads/{id}/finish` | Finish a cancelled or interrupted run → `202 {run_id}` |
 | `GET` | `/runs/{run_id}/stream` | SSE stream of a run; supports `Last-Event-ID` |
 | `POST` | `/runs/{run_id}/cancel` | Cancel an active run |
 | `GET` | `/threads/{id}/state` | Pending approval or interrupted run, active `run_id`, last run |
@@ -151,19 +151,24 @@ uv run langgraph dev          # optional: LangGraph Studio
 - The checkpoint key is `user_id:thread_id` and is built in one place on the server. The client only ever sees `thread_id`.
 - Row-level security is enabled **with no policies** on all public tables, and Data API grants are revoked. The backend connects as the table owner; the `anon` and `authenticated` roles see nothing. The advisor warning `rls_enabled_no_policy` is intentional.
 - Accepted JWT algorithms are an explicit list, never read from the token header. An invalid token returns `401`; an unreachable key set returns `503`, so the client does not sign the user out during an outage.
+- Every write (`/chat`, `/resume`, `/finish`) carries `expected_last_run_id`. If the thread changed since the client loaded it, the server answers `409 stale`. An approval therefore always applies to the gate the user actually saw, never to a newer one that appeared in another tab.
 - `error` events carry only the exception class name, never its message.
 
 ## Measurements
 
-<!-- TODO (T-12): fill in after measuring a typical answer. -->
-| Typical answer | `run_events` rows |
-|---|---|
-| without token coalescing | _TBD_ |
-| with coalescing (50 ms / 400 chars) | _TBD_ |
+Cost of the persist-first event log, measured on one long answer against a remote Supabase database:
+
+| | Coalescing on (50 ms / 400 chars) | Coalescing off |
+|---|---|---|
+| `run_events` rows | 14 | 237 |
+| Time spent in log writes | 1.9 s | 31.6 s |
+
+One write costs about 135 ms over the network, so the number of writes dominates the cost. Coalescing keeps the log roughly 17× smaller. Without it, log writes would be slower than the model's own output.
 
 ## Known limitations
 
 - **Single process.** Live fan-out and the active-run registry are in memory. With several workers, a reader on another process gets events only from the log on reconnect, and the stale-run takeover assumes no other process owns the run.
+- Each event is written to a remote database before it is published; see *Measurements* for the cost. Batching writes or a closer database would reduce it.
 - The event log has no retention yet; `run_events` grows until cleaned up manually.
 - Deleting a thread does not cancel its active run, and leaves its checkpoints in the database, unreachable.
 - Local JWT verification cannot see sessions revoked in the Supabase dashboard; a token stays valid until it expires (about one hour).
